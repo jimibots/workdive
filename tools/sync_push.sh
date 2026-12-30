@@ -141,8 +141,21 @@ push_github() {
   head=$(git rev-parse "refs/heads/${BRANCH}" 2>/dev/null) || return 1
   last=$(cat "$LAST_FILE" 2>/dev/null || echo "")
   cur=$(git rev-parse -q --verify "$GH_REF" 2>/dev/null || echo "")
+  # 自愈：状态文件缺失时从 GitHub 现有 main 反推镜像基点
+  if [ -z "$cur" ]; then
+    git fetch -q github "+refs/heads/${BRANCH}:${GH_REF}" 2>/dev/null || true
+    cur=$(git rev-parse -q --verify "$GH_REF" 2>/dev/null || echo "")
+  fi
+  if [ -z "$last" ] && [ -n "$cur" ]; then
+    local tree
+    tree=$(git rev-parse "${cur}^{tree}" 2>/dev/null || echo "")
+    last=$(git log --format=%H "refs/heads/${BRANCH}" 2>/dev/null | while read -r c; do
+      if [ "$(git rev-parse "${c}^{tree}")" = "$tree" ]; then echo "$c"; break; fi
+    done | head -1)
+    [ -n "$last" ] && printf '%s' "$last" > "$LAST_FILE"
+  fi
   if [ -z "$last" ] || [ -z "$cur" ]; then
-    log "github 镜像状态损坏，跳过"
+    log "github 镜像状态损坏（last=${last:-空} mirror=${cur:-空}），跳过"
     return 1
   fi
   if [ "$last" = "$head" ]; then
@@ -187,18 +200,16 @@ push_all() {
     log "push 跳过：另一个同步正在进行"
     return 0
   fi
+  # 先落待推标记：进程若被中途杀掉，watch 仍会补推
+  printf 'gitee=pending github=pending at=%s\n' "$(date '+%F %T')" > "$PENDING"
   push_gitee || g_rc=1
   push_github || gh_rc=1
-  g_state=ok
-  [ "$g_rc" -eq 0 ] || g_state=fail
-  gh_state=ok
-  [ "$gh_rc" -eq 0 ] || gh_state=fail
   if [ "$g_rc" -eq 0 ] && [ "$gh_rc" -eq 0 ]; then
-    if [ -e "$PENDING" ]; then
-      rm -f "$PENDING"
-      log "双远端均已同步，清除待推标记"
-    fi
+    rm -f "$PENDING"
+    log "双远端均已同步，清除待推标记"
   else
+    g_state=ok; [ "$g_rc" -eq 0 ] || g_state=fail
+    gh_state=ok; [ "$gh_rc" -eq 0 ] || gh_state=fail
     printf 'gitee=%s github=%s at=%s\n' "$g_state" "$gh_state" "$(date '+%F %T')" > "$PENDING"
   fi
   release_lock
