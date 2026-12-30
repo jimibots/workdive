@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Shared voice glyph: two short ink (#F4F1EA) side bars flanking a tall orange
+  (#FF9500) centre bar. Same geometry as the macOS app icon
+  (scripts/make-app-icon.py) and the HUD/Android listening indicator
+  (voice_bars / Context.voiceBars), drawn on the 24-unit design grid.
+
+  On the 108dp adaptive canvas: unit = 2.6dp, centred at (54, 54).
+  Side bars: x = 41 / 67, half-length 10.4, stroke 6.24.
+  Centre bar: x = 54, half-length 18.2, stroke 8.32.
+  The glyph is 44.6dp tall, well inside the 66dp safe circle.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M41,43.6 L41,64.4"
+        android:strokeColor="#FFF4F1EA"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.24" />
+    <path
+        android:pathData="M67,43.6 L67,64.4"
+        android:strokeColor="#FFF4F1EA"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.24" />
+    <path
+        android:pathData="M54,35.8 L54,72.2"
+        android:strokeColor="#FFFF9500"
+        android:strokeLineCap="round"
+        android:strokeWidth="8.32" />
+</vector>

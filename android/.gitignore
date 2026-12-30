@@ -1,0 +1,18 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+*.apk
+*.aab
+auth.json
+*auth*.json
+*.keystore
+*.jks
+.kotlin/
+secrets.properties
+
+# The SenseVoice checkpoint is downloaded after install (SpeechModel), never
+# committed or packaged into the APK.
+app/src/main/assets/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/

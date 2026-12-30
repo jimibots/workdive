@@ -1,0 +1,3 @@
+# Built binaries and dylibs are produced by start.sh's documented build step.
+bin/
+.build/

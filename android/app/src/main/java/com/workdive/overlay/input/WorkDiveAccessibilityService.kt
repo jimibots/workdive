@@ -1,0 +1,551 @@
+package com.workdive.overlay.input
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
+import android.accessibilityservice.InputMethod
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Display
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import com.workdive.overlay.OverlayLog
+import com.workdive.overlay.agent.OperatorSignals
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.math.abs
+
+class WorkDiveAccessibilityService : AccessibilityService(), InputBackend {
+
+    private data class TextTarget(
+        val packageName: String?,
+        val viewId: String?,
+        val bounds: ScreenBounds,
+        val atMs: Long,
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var lastTextTarget: TextTarget? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        // Hardware keys come to onKeyEvent() only with the filter flag requested; the
+        // key is never consumed (return false) so the system still delivers it.
+        runCatching {
+            val info = serviceInfo ?: return@runCatching
+            if (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS == 0) {
+                info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                serviceInfo = info
+            }
+        }
+        OverlayLog.i("AccessibilityService connected (canPerformGestures=true)")
+        onConnectionChanged?.invoke(true)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastFocusedPackage = event?.packageName?.toString() ?: lastFocusedPackage
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                lastTextTarget = null
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
+                // A click on an app's own view: the operator touched the screen
+                // (the agent's taps don't go through view clicks in other apps).
+                OperatorSignals.onPhysical("tap", event.packageName?.toString(), packageName)
+            }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                OperatorSignals.onPhysical("scroll", event.packageName?.toString(), packageName)
+            }
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        // Observe only: never consume, the system still delivers the key to the app.
+        if (event != null && (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)) {
+            OperatorSignals.onPhysical("key", null, packageName)
+        }
+        return false
+    }
+
+    override fun onInterrupt() {
+        OverlayLog.w("AccessibilityService onInterrupt")
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (instance === this) instance = null
+        lastTextTarget = null
+        OverlayLog.w("AccessibilityService unbound")
+        onConnectionChanged?.invoke(false)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        lastTextTarget = null
+        onConnectionChanged?.invoke(false)
+        super.onDestroy()
+    }
+
+    override suspend fun tap(x: Float, y: Float, durationMs: Long): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        return dispatchStrokes(listOf(stroke), "tap(${x.toInt()},${y.toInt()},${durationMs}ms)")
+    }
+
+    override suspend fun swipe(points: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+        if (points.isEmpty()) return false
+        val path = Path().apply {
+            moveTo(points.first().first, points.first().second)
+            for (i in 1 until points.size) lineTo(points[i].first, points[i].second)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        return dispatchStrokes(listOf(stroke), "swipe(pts=${points.size},${durationMs}ms)")
+    }
+
+    override suspend fun pinch(cx: Float, cy: Float, startHalfSpan: Float, endHalfSpan: Float, durationMs: Long): Boolean {
+        val steps = 10
+        val p1 = Path()
+        val p2 = Path()
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val span = startHalfSpan + (endHalfSpan - startHalfSpan) * t
+            val x1 = cx - span
+            val x2 = cx + span
+            if (i == 0) {
+                p1.moveTo(x1, cy)
+                p2.moveTo(x2, cy)
+            } else {
+                p1.lineTo(x1, cy)
+                p2.lineTo(x2, cy)
+            }
+        }
+        val s1 = GestureDescription.StrokeDescription(p1, 0L, durationMs)
+        val s2 = GestureDescription.StrokeDescription(p2, 0L, durationMs)
+        return dispatchStrokes(listOf(s1, s2), "pinch(span=${startHalfSpan.toInt()}->${endHalfSpan.toInt()})")
+    }
+
+    suspend fun continuousStrokeTest(x: Float, y: Float): Boolean {
+        val p1 = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 40f, y - 160f)
+        }
+        val first = GestureDescription.StrokeDescription(p1, 0L, 160L, true)
+        val ok1 = dispatchStrokes(listOf(first), "continueStroke.part1")
+        if (!ok1) return false
+        val p2 = Path().apply {
+            moveTo(x + 40f, y - 160f)
+            lineTo(x + 120f, y - 320f)
+        }
+        val second = first.continueStroke(p2, 0L, 160L, false)
+        return dispatchStrokes(listOf(second), "continueStroke.part2")
+    }
+
+    private suspend fun dispatchStrokes(strokes: List<GestureDescription.StrokeDescription>, label: String): Boolean {
+        OperatorSignals.agentGesture()
+        val builder = GestureDescription.Builder()
+        for (s in strokes) builder.addStroke(s)
+        val gesture = builder.build()
+        val t0 = SystemClock.elapsedRealtime()
+        val ok = suspendCancellableCoroutine { cont ->
+            val accepted = dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                },
+                mainHandler,
+            )
+            if (!accepted && cont.isActive) {
+                cont.resume(false)
+            }
+        }
+        val elapsed = SystemClock.elapsedRealtime() - t0
+        OverlayLog.i("dispatchGesture $label -> completed=$ok in ${elapsed}ms")
+        return ok
+    }
+
+    override fun globalBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+    override fun globalHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+    override fun globalRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    override fun globalNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+
+    override fun typeText(text: String): String {
+        if (text.isEmpty()) return InputStatus.EMPTY
+        runCatching {
+            val ic = inputMethod?.currentInputConnection
+            if (ic != null) {
+                ic.commitText(text, 1, null)
+                lastTextTarget = null
+                return InputStatus.IME_COMMIT_TEXT
+            }
+        }.onFailure {
+            OverlayLog.w("commitText failed")
+        }
+
+        val focused = findEditableFocus(rootInActiveWindow)
+        if (focused != null) {
+            val ok = setNodeText(focused, text)
+            if (ok) rememberTextTarget(focused)
+            recycle(focused)
+            if (ok) return InputStatus.ACTION_SET_TEXT
+        }
+
+        val target = focusedOrEditable(rootInActiveWindow)
+        if (target != null) {
+            val pasted = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("workdive", text))
+                target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }.onFailure {
+                OverlayLog.w("clipboard paste failed")
+            }.getOrDefault(false)
+            if (pasted) rememberTextTarget(target)
+            recycle(target)
+            if (pasted) return InputStatus.CLIPBOARD_PASTE
+        }
+        return InputStatus.NO_INPUT_TARGET
+    }
+
+    override fun pressEnter(): String {
+        val im = runCatching { inputMethod }.getOrNull()
+        val ic = runCatching { im?.currentInputConnection }.getOrNull()
+        val options = runCatching { im?.currentInputEditorInfo?.imeOptions ?: 0 }.getOrDefault(0)
+        return dispatchEnter(
+            hasImeConnection = ic != null,
+            imeAction = options and EditorInfo.IME_MASK_ACTION,
+            imeNoEnterAction = (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0,
+            performImeAction = { action ->
+                runCatching { ic?.performEditorAction(action); true }.getOrDefault(false)
+            },
+            sendImeEnter = { sendImeKey(ic, KeyEvent.KEYCODE_ENTER) },
+            findNodeTarget = { withKeyTarget(::nodeEnterTarget) },
+        ).also { status ->
+            if (status != InputStatus.NO_INPUT_TARGET && status != InputStatus.UNHANDLED) {
+                lastTextTarget = null
+            }
+        }
+    }
+
+    override fun pressKeyCode(keyCode: Int): Boolean =
+        sendImeKey(inputMethod?.currentInputConnection, keyCode)
+
+    override fun backspace(): String {
+        val ic = inputMethod?.currentInputConnection
+        if (ic != null) {
+            if (runCatching { ic.deleteSurroundingText(1, 0); true }.getOrDefault(false)) {
+                return InputStatus.IME_DELETE
+            }
+            if (sendImeKey(ic, KeyEvent.KEYCODE_DEL)) return InputStatus.IME_KEYEVENT
+        }
+        return withKeyTarget { node ->
+            if (node.isPassword) return@withKeyTarget InputStatus.UNHANDLED
+            val current = node.text?.toString().orEmpty()
+            if (current.isEmpty()) return@withKeyTarget InputStatus.NODE_EMPTY
+            if (setNodeText(node, dropLastCodePoint(current))) InputStatus.NODE_SET_TEXT else InputStatus.UNHANDLED
+        } ?: if (ic != null) InputStatus.UNHANDLED else InputStatus.NO_INPUT_TARGET
+    }
+
+    override fun performHotkey(chord: String): String {
+        val ic = runCatching { inputMethod?.currentInputConnection }.getOrNull()
+        val root = rootInActiveWindow
+        val target = root?.let(::resolveKeyTarget)
+        try {
+            if (target != null && (!target.isEditable || !target.isEnabled || !target.isVisibleToUser || target.isPassword)) {
+                return InputStatus.UNHANDLED
+            }
+            if (ic == null && target == null) return InputStatus.NO_INPUT_TARGET
+            when (chord) {
+                "ctrl+a" -> {
+                    if (ic != null && runCatching { ic.performContextMenuAction(android.R.id.selectAll); true }.getOrDefault(false)) {
+                        return InputStatus.IME_CONTEXT_MENU
+                    }
+                    if (target != null) {
+                        val len = target.text?.length ?: 0
+                        if (len > 0) {
+                            val args = Bundle().apply {
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                            }
+                            if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args) }.getOrDefault(false)) {
+                                return InputStatus.NODE_CONTEXT_MENU
+                            }
+                        }
+                    }
+                    if (sendImeKeyWithMeta(ic, KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)) return InputStatus.IME_KEYEVENT
+                }
+                "ctrl+c", "ctrl+x", "ctrl+v" -> {
+                    val (menuId, nodeAction, keyCode) = when (chord) {
+                        "ctrl+c" -> Triple(android.R.id.copy, AccessibilityNodeInfo.ACTION_COPY, KeyEvent.KEYCODE_C)
+                        "ctrl+x" -> Triple(android.R.id.cut, AccessibilityNodeInfo.ACTION_CUT, KeyEvent.KEYCODE_X)
+                        else -> Triple(android.R.id.paste, AccessibilityNodeInfo.ACTION_PASTE, KeyEvent.KEYCODE_V)
+                    }
+                    if (ic != null && runCatching { ic.performContextMenuAction(menuId); true }.getOrDefault(false)) {
+                        return InputStatus.IME_CONTEXT_MENU
+                    }
+                    if (target != null && runCatching { target.performAction(nodeAction) }.getOrDefault(false)) {
+                        return InputStatus.NODE_CONTEXT_MENU
+                    }
+                    if (sendImeKeyWithMeta(ic, keyCode, KeyEvent.META_CTRL_ON)) return InputStatus.IME_KEYEVENT
+                }
+                "ctrl+z", "ctrl+shift+z" -> {
+                    val meta = KeyEvent.META_CTRL_ON or (if (chord == "ctrl+shift+z") KeyEvent.META_SHIFT_ON else 0)
+                    if (sendImeKeyWithMeta(ic, KeyEvent.KEYCODE_Z, meta)) return InputStatus.IME_KEYEVENT
+                }
+            }
+            return InputStatus.UNHANDLED
+        } finally {
+            if (target != null) recycle(target)
+        }
+    }
+
+    private fun sendImeKey(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int): Boolean {
+        if (ic == null) return false
+        return runCatching {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun sendImeKeyWithMeta(ic: InputMethod.AccessibilityInputConnection?, keyCode: Int, meta: Int): Boolean {
+        if (ic == null) return false
+        return runCatching {
+            val now = SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun setNodeText(node: AccessibilityNodeInfo, text: CharSequence): Boolean {
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+            .getOrDefault(false)
+    }
+
+    private fun nodeEnterTarget(node: AccessibilityNodeInfo): NodeEnterTarget {
+        val actions = node.actionList
+        val hasImeEnter = actions.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id }
+        val hasSetText = actions.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+        return NodeEnterTarget(
+            supportsImeEnter = hasImeEnter,
+            isMultiLine = node.isMultiLine,
+            isPassword = node.isPassword,
+            performImeEnter = {
+                runCatching { node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
+                    .getOrDefault(false)
+            },
+            insertNewline = {
+                hasSetText && setNodeText(node, node.text?.toString().orEmpty() + "\n")
+            },
+        )
+    }
+
+    private inline fun <T> withKeyTarget(block: (AccessibilityNodeInfo) -> T): T? {
+        val root = rootInActiveWindow ?: return null
+        val target = resolveKeyTarget(root) ?: return null
+        return try {
+            if (target.isEditable && target.isEnabled && target.isVisibleToUser) block(target) else null
+        } finally {
+            recycle(target)
+        }
+    }
+
+    private fun resolveKeyTarget(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null) {
+            if (focused.isEditable) return focused
+            recycle(focused)
+        }
+        val recent = lastTextTarget ?: return null
+        if (SystemClock.elapsedRealtime() - recent.atMs > RECENT_TEXT_TARGET_MS) return null
+        if (recent.packageName != null && root.packageName?.toString() != recent.packageName) return null
+        return findMatchingEditable(root, recent)
+    }
+
+    private fun rememberTextTarget(node: AccessibilityNodeInfo) {
+        val rect = Rect()
+        runCatching { node.getBoundsInScreen(rect) }
+        lastTextTarget = TextTarget(
+            packageName = node.packageName?.toString(),
+            viewId = node.viewIdResourceName,
+            bounds = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom),
+            atMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
+    private fun findMatchingEditable(node: AccessibilityNodeInfo, target: TextTarget): AccessibilityNodeInfo? {
+        if (node.isEditable && node.isVisibleToUser) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val matches = if (target.viewId != null) {
+                node.viewIdResourceName == target.viewId
+            } else {
+                abs(rect.left - target.bounds.left) <= 24 && abs(rect.top - target.bounds.top) <= 24 &&
+                    abs(rect.right - target.bounds.right) <= 24 && abs(rect.bottom - target.bounds.bottom) <= 24
+            }
+            if (matches) {
+                @Suppress("DEPRECATION")
+                return AccessibilityNodeInfo.obtain(node)
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findMatchingEditable(child, target)
+            recycle(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun findEditableFocus(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && focused.isEditable) return focused
+        if (focused != null) recycle(focused)
+        return findFirstEditable(root)
+    }
+
+    private fun focusedOrEditable(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (root == null) return null
+        return root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFirstEditable(root)
+    }
+
+    private fun findFirstEditable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable && node.isVisibleToUser) {
+            @Suppress("DEPRECATION")
+            return AccessibilityNodeInfo.obtain(node)
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findFirstEditable(child)
+            recycle(child)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycle(node: AccessibilityNodeInfo) {
+        node.recycle()
+    }
+
+    /**
+     * One full-display frame via the accessibility takeScreenshot() API (API 31+). No
+     * MediaProjection consent dialog and no "screen is being recorded" status chip. The
+     * system throttles this (roughly one screenshot per second), so callers should not spin
+     * and should back off briefly when null is returned.
+     */
+    fun screenshot(): Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < 31) return null
+        val result = AtomicReference<Bitmap?>()
+        val latch = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "wd-screenshot") }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                executor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val buffer = screenshot.hardwareBuffer
+                        try {
+                            val bmp = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)?.copy(
+                                Bitmap.Config.ARGB_8888, false,
+                            )
+                            result.set(bmp)
+                        } catch (t: Throwable) {
+                            OverlayLog.w("screenshot wrap failed: ${t.javaClass.simpleName}")
+                        } finally {
+                            runCatching { buffer.close() }
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        OverlayLog.w("screenshot failed: code=$errorCode")
+                        latch.countDown()
+                    }
+                },
+            )
+            if (!latch.await(4, TimeUnit.SECONDS)) {
+                OverlayLog.w("screenshot timed out")
+                return null
+            }
+        } catch (t: Throwable) {
+            OverlayLog.w("screenshot threw: ${t.javaClass.simpleName}")
+            return null
+        } finally {
+            runCatching { executor.shutdown() }
+        }
+        return result.get()
+    }
+
+    companion object {
+        private const val RECENT_TEXT_TARGET_MS = 3_000L
+
+        @Volatile
+        var instance: WorkDiveAccessibilityService? = null
+            private set
+
+        @Volatile
+        var lastFocusedPackage: String? = null
+            private set
+
+        /**
+         * Package of the window a user is actually looking at. Falls back to the last event's
+         * package, which can be a keyboard or the notification shade.
+         */
+        fun activePackage(): String? {
+            val root = instance?.rootInActiveWindow
+            val pkg = root?.packageName?.toString()
+            if (root != null) runCatching { root.recycle() }
+            return pkg ?: lastFocusedPackage
+        }
+
+        @Volatile
+        var onConnectionChanged: ((Boolean) -> Unit)? = null
+
+        internal fun containsComponent(enabledList: String?, expectedComponent: String, masterEnabled: Boolean): Boolean {
+            if (!masterEnabled || enabledList.isNullOrEmpty()) return false
+            return enabledList.split(':').any { it.equals(expectedComponent, ignoreCase = true) }
+        }
+
+        /** Bound instance, or enabled in Settings (the system briefly rebinds around UiAutomation). */
+        fun ready(context: Context): Boolean =
+            instance != null || isEnabledInSettings(context)
+
+        fun isEnabledInSettings(context: Context): Boolean {
+            val resolver = context.contentResolver
+            val master = Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+            val enabled = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            val expected = ComponentName(context, WorkDiveAccessibilityService::class.java).flattenToString()
+            return containsComponent(enabled, expected, master)
+        }
+    }
+}

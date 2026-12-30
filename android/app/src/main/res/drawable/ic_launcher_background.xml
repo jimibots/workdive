@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WorkDive adaptive-icon background: graphite tile matching the macOS app icon
+  (top #22242A -> bottom #0E0F11). The voice glyph foreground is drawn in
+  ink (#F4F1EA) and orange (#FF9500), so the tile stays dark on every launcher.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="0"
+                android:endX="54"
+                android:endY="108">
+                <item android:offset="0" android:color="#FF22242A" />
+                <item android:offset="1" android:color="#FF0E0F11" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

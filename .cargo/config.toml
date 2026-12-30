@@ -1,0 +1,14 @@
+[build]
+# 8 核 / 16GB 内存，swap 已吃紧，8 并发会让 rustc 互相抢内存
+jobs = 4
+
+[profile.dev]
+# 增量编译：只重编改动过的 codegen unit
+incremental = true
+# 矛盾点：增量缓存目录随 target 膨胀，磁盘余量 < 10G 时定期 `cargo clean` 重建
+
+[target.aarch64-apple-darwin]
+# 用工具链自带的 rust-lld（ld64.lld）替代 Apple ld64
+rustflags = [
+  "-C", "link-arg=-fuse-ld=/Users/zhoudl/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/gcc-ld/ld64.lld",
+]

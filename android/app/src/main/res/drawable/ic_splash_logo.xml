@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Splash-screen mark: the same graphite tile and shared voice glyph as the
+  launcher icon, scaled to the 72dp visible tile (tile 18..90, glyph unit
+  1.8dp, same glyph-to-tile ratio as the launcher icon) so it reads on both
+  the light (#FFFFFF) and dark (#101010) splash backgrounds.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M31,18 H77 A13,13 0 0 1 90,31 V77 A13,13 0 0 1 77,90 H31 A13,13 0 0 1 18,77 V31 A13,13 0 0 1 31,18 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="18"
+                android:endX="54"
+                android:endY="90">
+                <item android:offset="0" android:color="#FF22242A" />
+                <item android:offset="1" android:color="#FF0E0F11" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M45,46.8 L45,61.2"
+        android:strokeColor="#FFF4F1EA"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.32" />
+    <path
+        android:pathData="M63,46.8 L63,61.2"
+        android:strokeColor="#FFF4F1EA"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.32" />
+    <path
+        android:pathData="M54,41.4 L54,66.6"
+        android:strokeColor="#FFFF9500"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.76" />
+</vector>

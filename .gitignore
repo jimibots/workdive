@@ -1,0 +1,30 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Environment and credentials
+.env
+*.env
+.env.*
+*.key
+*.pem
+
+# Python environments and caches
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Local speech models (hundreds of MB). Re-download with tools/stt/README.md.
+.workbuddy-data/stt-models/
+.workbuddy-data/stt-venv/
+
+# Local packaging output
+dist/
+
+# Local benchmark output
+/runs/

@@ -1,0 +1,168 @@
+# Configuration Guide (`workdive.toml` v1)
+
+WorkDive stores configuration in `~/.config/workdive/workdive.toml` (or pass `--config <FILE>` on any command). Secrets never belong in `workdive.toml`.
+
+When no file exists yet, WorkDive starts from a built-in default: the **DeepSeek official API** (`kind = "deepseek-chat"`, `endpoint = "https://api.deepseek.com"`, `model = "deepseek-chat"`) bound as `brain`, with an **empty API key** that is read from `DEEPSEEK_API_KEY` (environment or `~/.config/workdive/env`). Other roles keep their zero-model built-ins.
+
+See the full annotated template in [`workdive.example.toml`](../workdive.example.toml).
+
+## Why five roles (and why you only need one model)
+
+WorkDive separates desktop automation into five independent roles under `[routing]`:
+
+| Role | What it does | Built-in default (no model needed) |
+| --- | --- | --- |
+| `speech` | Turns voice into text or forwards realtime audio | `"disabled"` (or `"passthrough"` for realtime voice+screen models) |
+| `brain` | Reads the goal and screenshot, plans the next step | **DeepSeek official API** (`deepseek-chat`, key from `DEEPSEEK_API_KEY`) when no config exists |
+| `decide` | Fast yes/no/choice guardrails (addressability, risk checks) | `"local"` (built-in deterministic rules) |
+| `motor` | Translates a target into pointer coordinates | `"direct"` (direct coordinates, zero CUDA) |
+| `verify` | Checks whether an action changed the expected screen/window state | `"os"` (instant OS predicate checks, zero CUDA) |
+
+You can reuse one provider across multiple roles and override `model` per role, just like the default template in `workdive.example.toml`:
+
+```toml
+version = 1
+
+[providers.shared]
+kind = "deepseek-chat"
+endpoint = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+credential_name = "work"
+thinking = false
+
+[routing]
+speech = "disabled"
+brain = { provider = "shared", model = "deepseek-chat" }
+decide = "local"
+motor = "direct"
+verify = { provider = "shared", model = "deepseek-reasoner" }
+
+[control]
+model_timeout_secs = 60
+action_block_enabled = true
+
+[ui]
+locale = "en"
+hud_scale = 1.0
+```
+
+## Explicit model IDs (no hidden stale defaults)
+
+Starting in `v0.4.0`, generic and local provider kinds do **not** silently inject hardcoded legacy model IDs. Set `model = "<your-model-id>"` explicitly (either on `[providers.<name>]` or per role inside `[routing]`) for:
+
+- `openai`, `openai-compat`, `openai-compatible`, `openai-responses`
+- `anthropic`
+- `gemini-http`
+- `ollama`
+- `openai-transcribe`
+- `cerebras`
+- `sglang-omni`, `openai-grounding`
+
+If `model` is omitted on these kinds, WorkDive returns a configuration error. Official single-protocol endpoints keep aligned defaults: `deepseek-chat` -> `deepseek-chat`, `gemini-live` -> `gemini-4-live`, and `qwen-omni-realtime` -> `qwen3.8-omni-flash-realtime`.
+
+## Storing API keys privately
+
+Use either standard environment variables (`DEEPSEEK_API_KEY`, `GEMINI_API_KEY`, `DASHSCOPE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or WorkDive's owner-only credentials store (`~/.config/workdive/env`, `chmod 600`):
+
+```sh
+# Preferred: reads one secret from stdin (never appears in process argv)
+printf '%s\n' "$DEEPSEEK_API_KEY" | workdive credential set work
+
+# Inspect stored key names (values are never printed)
+workdive credential list
+```
+
+Local loopback endpoints (`127.0.0.1`, `localhost`) skip API keys unless you explicitly set `api_key_env` or `credential_name`.
+
+## Execution modes, pacing, and HUD settings
+
+Under `[control]`:
+- `execution_mode`:
+  - `"standard"` (default): runs routine actions directly and pauses risky actions at the local `Confirm` card.
+  - `"step_confirm"` (alias `"step-confirm"`): asks for local confirmation before every action.
+  - `"dry_run"` (alias `"dry-run"`): plans and reports actions without touching the desktop (`executed = false`).
+  - `"guide"`: allows on-screen annotation only and blocks all desktop input.
+- `pacing`:
+  - `"calm"`: adds a `300 ms` pre-click guard; any user pointer movement past the guard threshold (`3 px` observed on 2x macOS M4) cancels the click cleanly.
+  - `"standard"` (default): balanced human-readable motion (`24` / `16` ms hover and hold).
+  - `"fast"`: minimal pause before clicking (`4` / `4` ms).
+- `burst_pacing`: optional pacing for the 2nd and later desktop actions of one instruction (`"calm"`, `"standard"` or `"fast"`). The first click of an instruction keeps `pacing`, so the cautious pre-click guard still covers an unexpected window change; a continuous multi-step task then runs its follow-up clicks with the faster setting. Unset keeps `pacing` for every step.
+- `speech_vad`:
+  - `"silero"` (default): the bundled Silero VAD model gates live microphone speech (1.8 MB, shipped in the binary and the APK, no download). Steady background noise such as fans or keyboards no longer starts a turn, and noisy rooms stop cutting off at the 15 s / 30 s cap. Falls back to the energy gate if the model cannot be loaded.
+  - `"energy"`: the original adaptive RMS gate, useful for telemetry or comparison.
+- `action_block_enabled` (default `true`): lets the model submit a `action_block` of 1 to 16 sequential steps that are admitted and executed in one turn without a model round-trip between them. Each step still passes its own admission decision and review stops the whole sequence; a failed step aborts the rest. A **fast block** (only `type_text` / `press_key` / `wait`, no pointer target) skips the per-step capture, visual verification and progress sample and takes one final frame after its last step; a **guarded block** (with `click` / `move` / `scroll`) keeps the per-step capture and verification. Set `false` to restrict the model to one action per call.
+- `verify_before_click` (default `true`):
+  - before a pointer action (`click`, `scroll`, `drag`) the runner captures the screen again and compares the target area against the frame the model decided on. A meaningful difference refuses the action before any input, and the fresh frame becomes the one the model re-decides on. Set `false` to skip the extra capture (for example on very slow capture backends).
+- `takeover_pauses` (default `true`):
+  - the pointer belongs to the operator: a physical pointer move past `deadband_px` or any key press pauses a running turn and releases held inputs. A single small jitter inside the deadband is ignored; `Resume` returns to the paused turn. Set `false` when incidental input must not interrupt a watched run. Double Escape and the HUD Stop button always interrupt regardless of this setting.
+- Spending limits (micro-USD, `1_000_000 = $1`):
+  - `max_session_micro_usd`: cap for one session; a new session starts from zero.
+  - `max_daily_micro_usd`: cap for the current UTC day, seeded from the ledger so a restart cannot reset it.
+  - `max_total_micro_usd`: lifetime cap across every session (seeded from the ledger).
+  - DeepSeek quotes double during its peak windows (01:00–04:00 and 06:00–10:00 UTC on weekdays). A model missing from the catalog is counted at the dearest published tariff when estimating a budget, never as free; `workdive usage` reports both the known spend and that worst-case estimate.
+- `review_policy` (Standard execution only; a stricter `execution_mode` always wins):
+  - `"standard"` (default): keeps every built-in prompt (editing, high impact) and optional `decide` risk advice.
+  - `"reduced"`: skips routine editing prompts (plain Enter / Delete / Backspace, plain multiline text) and optional risk advice; risky chords, shell text and destructive labels still require local confirmation.
+  - `"unattended"`: no built-in prompts and no risk advice. **Setting it in the file is rejected** — it only takes effect via `--review-policy unattended` on a local launch, so a config edit cannot silently disable confirmation.
+- `unknown_text_focus` (macOS text entry):
+  - `"block"` (default, fail-closed): typing and printable key presses are refused when the focused field cannot be positively identified.
+  - `"confirm"`: the same absence of evidence becomes a local `Confirm` review request; positive protection signals (secure input, untrusted Accessibility, a secure text field) still block outright.
+
+Under `[policy]` (checked before any review; a denial never reaches a decider or the `Confirm` card):
+- `denied_apps`: array of app IDs; actions targeting them are refused. Exact match, so window titles, substrings and wildcards do not select apps. `focus_window` and `launch_app` targets are checked by their own target name, other actions by the foreground app.
+- `denied_actions`: array of effect classes — `move`, `click`, `drag`, `scroll`, `key`, `text`, `focus_window`, `launch_app`, `open_url`, `clipboard_paste`, `annotate`.
+- `review_actions`: array of the same classes; each requires local confirmation under every review policy.
+
+Under `[privacy]`:
+- `excluded_apps`: array of app IDs. An action aimed at one of these apps is refused and its observation withheld, including when the foreground app only supplies the context for a targeted `focus_window` / `launch_app`.
+
+### MCP tools: return_observation and workflow_v1
+
+`desktop_act` accepts two additional fields:
+- `return_observation` (boolean, default `false`): attach the post-action frame to the same reply, for `move`, `click`, `drag`, `scroll`, `text`, `key` and workflows. Wait-only, `inspect` and overlay actions cannot request it, and a cropped observation must be followed by a full `desktop_observe` first.
+- `workflow` (`{ "steps": [...], "checkpoints": [...] }`): 1 to 12 ordered steps using the action-block vocabulary, each admitted on its own. `checkpoints` names up to 3 strictly increasing one-based step numbers before the final step; the workflow stops before that step and returns `status: "checkpoint"` with `completed_steps` and `next_step`. A review, refusal or failure ends the workflow at that step — earlier steps may already have run.
+
+Under `[ui]`:
+- `locale`: `"en"`, `"zh-cn"`, `"ja"`, `"ko"`, `"es"`, `"pt-br"`, `"ru"`
+- `hud_style`: `"pill"`, `"companion"`, `"tray-only"` (kebab-case, as serialized)
+- `hud_anchor`: `"top-left"`, `"top-right"`, `"middle-left"`, `"middle-right"`, `"bottom-left"`, `"bottom-right"` (kebab-case, as serialized)
+- `hud_scale`: `0.5` to `3.0`
+
+These preferences can be changed persistently in `workdive ui` (`4 System`) or by editing `workdive.toml`, and temporarily overridden per command via `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, and `--skin`.
+
+## Optional local recording, watch, EOT, and provider timeouts
+
+- `[recording]` (human-initiated only via CLI/TUI/popover; never exposed to AI models or MCP):
+  - `output_dir`: target directory for finalized MP4 files (defaults to `~/.config/workdive/recordings`).
+  - `include_hud`: `true` by default; `false` omits WorkDive's HUD when supported by the OS recorder (on Windows without capture exclusion support, returns a clean unsupported error).
+  - `max_disk_mb`: optional positive cap; old recordings are never auto-deleted (stops cleanly when full).
+- `[watch]` (optional passive local-first monitor; holds zero desktop control authority):
+  - `enabled`: `false` by default; `interval_ms` (default `2000`), `allow_remote` (`false`), optional `max_calls`, optional `condition`.
+- `[control.speech_eot]` (optional external HTTP end-of-turn sidecar):
+  - `enabled`: `false` by default; optional `endpoint`, `timeout_ms`, and `threshold` (`0.0` to `1.0`).
+- Per-provider `[providers.<name>]` fields: optional `timeout_secs` (must be `>= 1`), `vision_max_edge` and `vision_detail` (`auto`, `low`, `high` or `original`; Gemini Live maps `low`/`high` to `mediaResolution`, which trades image tokens for detail). The brain's default screenshot edge is 1280 px (set `vision_max_edge` on the brain provider to lower or raise it).
+- Visual accuracy knobs (no extra configuration):
+  - **Grounding refinement**: when the grounding model's viewport was downscaled and the answer is small (≤ 64 px on either side, or a point without a box), a second pass localises it on a native-resolution crop around the coarse answer. A small returned box also snaps the click point to the box centre.
+  - **Retry after a miss**: when verification reports `contradicted` or `uncertain` for a grounded action, that query's cached location is dropped and the next attempt is prompted to look afresh. A `confirmed` clears the counter.
+  - **Verifier crop**: `desktop_act` / `verify` sends the full before/after pair plus a native-resolution crop of the target region (±16 px) and names the goal in the claim (for example `The control "Save" was clicked.`).
+  - **Ambiguous candidate tie-break**: with `decide = local`, when several grounding candidates tie on the deterministic label rank, the `verify` visual role picks one from the screenshot (risk review and wake-word logic stay local).
+  - **Adaptive settle**: visual verification waits 160 ms after an action; if the screen is still pixel-identical to the pre-action frame, it waits one more 160 ms window before sampling (cancellable by Stop/pause/deadline).
+  - **macOS window focus**: `focus_window` can now list on-screen windows and raise one exact window (Accessibility), instead of only launching the app.
+
+## Network proxies
+
+Model HTTP requests honor `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` (and lowercase variants) plus `NO_PROXY`, including `http://`, `https://` and `socks5://` / `socks5h://` proxies. WebSocket model connections connect directly without env proxies. Connectivity probes used by `doctor` and `provider test` stay direct.
+
+## Upgrading from v0.3
+
+Existing `v0.3` configs (`[profiles.*]` + string `[routing]`) continue to load automatically in `v0.6.1`. To convert your file to `version = 1` cleanly:
+
+```sh
+# Preview the exact unified diff without modifying anything
+workdive config migrate
+
+# Apply the migration after saving a private backup
+workdive config migrate --apply
+```
+
+Run `workdive config show --json` afterwards to verify the resolved providers and role bindings.
