@@ -6,6 +6,18 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.15 — 2026-12-30
+
+新增 GitHub 镜像仓库 `https://github.com/jimibots/workdive`，并让每次提交同时推送到 Gitee 与 GitHub；GitHub 推送失败不重试，留待网络恢复后统一补推。
+
+### 双远端同步
+- 新增 `tools/sync_push.sh`（`push` / `flush` / `watch` / `status`）与 `.githooks/post-commit`（提交后后台触发，恒 `exit 0`，不阻塞提交）。
+- 流程：先推 Gitee（`origin`）当前分支，再把 Gitee 新增的每个提交生成一个**树相同、作者/时间/提交说明相同**的镜像提交，接在 GitHub 现有 `main` 之后推送。GitHub 的根提交保持为「仅最新代码」的快照（`8808e87`，对应 Gitee `39a79b6`），**不携带 Gitee 的旧提交历史**。
+- GitHub 推送失败时只写 `.git/workdive-sync/pending` 待推标记，**不重试**；由 `tools/sync_push.sh watch` 在网络恢复后统一补推一次。所有推送共用 `.git/workdive-sync.lock`，带 PID 存活校验与无主锁回收。
+- 锁释放用 `rmdir` + `/bin/rmdir` 回退：某些沙箱把 PATH 上的 `rmdir` 拦掉会留下空锁目录，导致之后的同步全部被跳过（已修复并验证）。
+- 新克隆启用钩子：`git config core.hooksPath .githooks`。
+- 版本 0.7.14 → 0.7.15（全仓含七份 README）。
+
 ## v0.7.14 — 2026-12-30
 
 许可证与第三方声明整理：补入 SayHand、DeskDive、Skyphone 三个上游项目的许可证文本，`LICENSE-MIT`、`NOTICE` 改署当前项目名。

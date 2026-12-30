@@ -1,6 +1,6 @@
 ---
 name: workdive
-description: Install WorkDive v0.7.14 from checksum-verified release archives, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, or Cursor after user confirmation, and configure model providers without modifying existing host settings.
+description: Install WorkDive v0.7.15 from checksum-verified release archives, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, or Cursor after user confirmation, and configure model providers without modifying existing host settings.
 ---
 
 # WorkDive Setup and Integration
@@ -11,7 +11,7 @@ Install the single-binary `workdive` runtime (`~10-14 MB`, Linux/macOS/Windows),
 
 Ask the user for confirmation before downloading or installing binaries. When an agent assists with installation, never pipe unverified remote scripts directly into a shell or PowerShell.
 
-Download the archive matching the user's platform along with `SHA256SUMS` from the pinned release tag `https://gitee.com/jimibot/workdive/releases/tag/v0.7.14`:
+Download the archive matching the user's platform along with `SHA256SUMS` from the pinned release tag `https://gitee.com/jimibot/workdive/releases/tag/v0.7.15`:
 
 - `workdive-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64, includes `--features wayland`)
 - `workdive-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64, includes `--features wayland`)
@@ -23,8 +23,8 @@ Verify the SHA-256 checksum against `SHA256SUMS` before extracting, and abort if
 
 - **Linux**:
   ```sh
-  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.14/<archive>
-  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.14/SHA256SUMS
+  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.15/<archive>
+  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.15/SHA256SUMS
   grep '<archive>' SHA256SUMS | sha256sum -c -
   mkdir -p ~/.local/bin
   tar -xzf '<archive>' -C ~/.local/bin workdive
@@ -32,8 +32,8 @@ Verify the SHA-256 checksum against `SHA256SUMS` before extracting, and abort if
   ```
 - **macOS**:
   ```sh
-  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.14/<archive>
-  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.14/SHA256SUMS
+  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.15/<archive>
+  curl -fLO https://gitee.com/jimibot/workdive/releases/download/v0.7.15/SHA256SUMS
   grep '<archive>' SHA256SUMS | shasum -a 256 -c -
   mkdir -p ~/.local/bin
   tar -xzf '<archive>' -C ~/.local/bin workdive
@@ -42,8 +42,8 @@ Verify the SHA-256 checksum against `SHA256SUMS` before extracting, and abort if
 - **Windows (PowerShell)**:
   ```powershell
   $archive = 'workdive-x86_64-pc-windows-msvc.zip'
-  Invoke-WebRequest "https://gitee.com/jimibot/workdive/releases/download/v0.7.14/$archive" -OutFile $archive
-  Invoke-WebRequest "https://gitee.com/jimibot/workdive/releases/download/v0.7.14/SHA256SUMS" -OutFile SHA256SUMS
+  Invoke-WebRequest "https://gitee.com/jimibot/workdive/releases/download/v0.7.15/$archive" -OutFile $archive
+  Invoke-WebRequest "https://gitee.com/jimibot/workdive/releases/download/v0.7.15/SHA256SUMS" -OutFile SHA256SUMS
   $expected = (Select-String -Path SHA256SUMS -SimpleMatch $archive | Select-Object -First 1).Line.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)[0].ToLower()
   $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
   if ($actual -ne $expected) { throw "SHA-256 mismatch for $archive" }
@@ -53,7 +53,7 @@ Verify the SHA-256 checksum against `SHA256SUMS` before extracting, and abort if
   ```
 - **From source with Cargo** (Rust 1.89+; add `--features wayland` on Linux if needed), pinned to a release tag:
   ```sh
-  cargo install --locked --git https://gitee.com/jimibot/workdive --tag v0.7.14
+  cargo install --locked --git https://gitee.com/jimibot/workdive --tag v0.7.15
   ```
 
 After installation, ensure the install directory (`~/.local/bin` on Linux/macOS, `%LOCALAPPDATA%\WorkDive\bin` on Windows) is on `PATH`. On KDE Plasma Wayland, run `workdive register` once so KWin authorizes `ScreenShot2`.
