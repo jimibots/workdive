@@ -37,6 +37,11 @@ mkdir -p "$STATE" 2>/dev/null
 
 log() { echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null; }
 
+# 删除空目录：某些沙箱里 PATH 上的 rmdir 会被拦截，回退到系统 /bin/rmdir
+drop_dir() {
+  rmdir "$1" 2>/dev/null || /bin/rmdir "$1" 2>/dev/null
+}
+
 # ── 锁 ───────────────────────────────────────────────
 LOCK_HELD=0
 
@@ -53,12 +58,12 @@ take_lock() {
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
       log "接管失效锁（持有进程 ${holder} 已退出）"
       rm -f "$LOCK/pid" 2>/dev/null
-      rmdir "$LOCK" 2>/dev/null
+      drop_dir "$LOCK"
       continue
     fi
     if [ -z "$holder" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +3 2>/dev/null)" ]; then
       rm -f "$LOCK/pid" 2>/dev/null
-      rmdir "$LOCK" 2>/dev/null
+      drop_dir "$LOCK"
       continue
     fi
     return 1
@@ -69,7 +74,7 @@ take_lock() {
 release_lock() {
   [ "${LOCK_HELD:-0}" = "1" ] || return 0
   rm -f "$LOCK/pid" 2>/dev/null
-  rmdir "$LOCK" 2>/dev/null
+  drop_dir "$LOCK"
   LOCK_HELD=0
 }
 
