@@ -3,16 +3,35 @@
 #
 # 启用：git config core.hooksPath .githooks（新克隆后执行一次）。
 # 约束：恒 exit 0 —— 推送失败不能把 commit 变成失败，也不能阻塞提交；
-#       推送放到后台进行，细节记入 .git/workdive-sync/sync.log。
+#       推送放到脱离会话的后台进程进行，细节记入 .git/workdive-sync/sync.log。
 #       github 推送失败只写待推标记，不重试；由 tools/sync_push.sh watch
 #       在网络恢复后统一补推。
 
 [ -n "${WORKDIVE_SYNC_SKIP:-}" ] && exit 0
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [ -x "$REPO/tools/sync_push.sh" ]; then
-  # 双 fork 脱离当前会话：钩子立即返回，git 不等待网络。
-  ( sleep 1; bash "$REPO/tools/sync_push.sh" push >/dev/null 2>&1 & ) >/dev/null 2>&1
+[ -x "$REPO/tools/sync_push.sh" ] || exit 0
+
+# 用 Python 的 start_new_session 脱离当前会话：某些自动化/沙箱环境
+# 会在命令返回时回收普通后台子进程（`cmd &` 直接消失）。
+PY="$(command -v python3 2>/dev/null || true)"
+if [ -n "$PY" ]; then
+  "$PY" - "$REPO" <<'PYEOF' >/dev/null 2>&1
+import subprocess
+import sys
+
+repo = sys.argv[1]
+subprocess.Popen(
+    ["/bin/bash", repo + "/tools/sync_push.sh", "push"],
+    cwd=repo,
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+    start_new_session=True,
+)
+PYEOF
+else
+  ( setsid bash "$REPO/tools/sync_push.sh" push >/dev/null 2>&1 & ) >/dev/null 2>&1
 fi
 
 exit 0
