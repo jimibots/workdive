@@ -1,0 +1,18 @@
+#!/bin/bash
+# post-commit — 提交后把新的提交同步推到 gitee 与 github。
+#
+# 启用：git config core.hooksPath .githooks（新克隆后执行一次）。
+# 约束：恒 exit 0 —— 推送失败不能把 commit 变成失败，也不能阻塞提交；
+#       推送放到后台进行，细节记入 .git/workdive-sync/sync.log。
+#       github 推送失败只写待推标记，不重试；由 tools/sync_push.sh watch
+#       在网络恢复后统一补推。
+
+[ -n "${WORKDIVE_SYNC_SKIP:-}" ] && exit 0
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -x "$REPO/tools/sync_push.sh" ]; then
+  # 双 fork 脱离当前会话：钩子立即返回，git 不等待网络。
+  ( sleep 1; bash "$REPO/tools/sync_push.sh" push >/dev/null 2>&1 & ) >/dev/null 2>&1
+fi
+
+exit 0
