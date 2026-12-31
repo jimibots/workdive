@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.15"><img alt="Release v0.7.15" src="https://img.shields.io/badge/release-v0.7.15-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.16"><img alt="Release v0.7.16" src="https://img.shields.io/badge/release-v0.7.16-D94E28?style=flat-square"></a>
   <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="skills/workdive/SKILL.md"><img alt="支持 WorkBuddy、DeepSeek Harness、OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.15 概览：桌面代理与 Android 端共用一个引擎" src="assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.16 概览：桌面代理与 Android 端共用一个引擎" src="assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.15 架构：桌面运行时与 Android 端代理路径" src="assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.16 架构：桌面运行时与 Android 端代理路径" src="assets/workdive-architecture.png" width="880">
 
-<sub>上图：桌面代理与 Android 端共用一个引擎（v0.7.15）。下图：三层信任边界——入口层、带 Confirm 门控的本地单写者运行时，以及各平台后端；Android 端以无障碍截图替代屏幕共享授权弹窗。</sub>
+<sub>上图：桌面代理与 Android 端共用一个引擎（v0.7.16）。下图：三层信任边界——入口层、带 Confirm 门控的本地单写者运行时，以及各平台后端；Android 端以无障碍截图替代屏幕共享授权弹窗。</sub>
 
 </div>
 
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 官方预编译包与 `SHA256SUMS` 只发布在 [Gitee Releases](https://gitee.com/jimibot/workdive/releases)，第三方下载站与本项目无隶属关系，安装前请核对哈希。
 
 <details>
-<summary>v0.7.15 预编译包与各平台首次运行说明</summary>
+<summary>v0.7.16 预编译包与各平台首次运行说明</summary>
 
 | 平台 | 压缩包 | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # 本机环境自检
 | --- | --- | --- | --- | --- | --- |
 | **A. 逐步：每次一个动作**（0.7.2 之前默认） | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. guarded 块：9 次点按**（含截图/校验的块） | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. fast 块：整串输入 + 回车**（0.7.15） | 1 | **1.25 s** | 2 | 0 | — |
+| **C. fast 块：整串输入 + 回车**（0.7.16） | 1 | **1.25 s** | 2 | 0 | — |
 | **D. fast 块：9 个按键步骤**（仍只收尾一帧） | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - 与逐步相比，A→C 用 **11.0 s → 1.25 s（约 8.8×）**：一次模型往返 + 整串输入，只有开场与收尾各截一帧；与 B 相比 **28.3 s → 1.25 s（约 22×）**，因为 fast 块不做逐步截图与云端校验；

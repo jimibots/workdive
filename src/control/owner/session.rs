@@ -242,6 +242,7 @@ impl Owner {
         self.clear_playback();
         self.hud_command = None;
         self.instant_turn = false;
+        self.instant_browser = false;
         self.takeover_until = None;
         self.status.generation_id += 1;
     }
@@ -644,6 +645,7 @@ impl Owner {
     pub(super) fn record_work(&mut self, work: &Work) {
         self.decider_calls_saved += work.decider_calls_saved;
         self.block_focus = work.focus_editable;
+        self.last_scroll = work.last_scroll;
         if let Some(step) = &mut self.active_step
             && work.location.is_some()
         {

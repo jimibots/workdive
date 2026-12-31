@@ -705,16 +705,22 @@ impl Owner {
         // Physical escape/stop paths also set this wake in their own ways;
         // this covers text, MCP and speech alike.
         self.wake.notify_waiters();
-        let instant = if origin == CommandOrigin::CommittedSpeech
+        let (instant, instant_browser) = if origin == CommandOrigin::CommittedSpeech
             && let Some(literal) = dictation(&text)
         {
-            Some(Update::Ready(Action::Text(literal.into())))
+            (Some(Update::Ready(Action::Text(literal.into()))), false)
+        } else if self.desktop.capabilities().capture {
+            match instant::parse_with(
+                &text,
+                self.last.as_ref().and_then(|o| o.active_window.as_ref()),
+                self.last_scroll,
+                std::time::Instant::now(),
+            ) {
+                Some(parsed) => (Some(parsed.update), parsed.browser),
+                None => (None, false),
+            }
         } else {
-            self.desktop
-                .capabilities()
-                .capture
-                .then(|| instant::parse(&text))
-                .flatten()
+            (None, false)
         };
         let external_voice_grant = origin == CommandOrigin::CommittedSpeech
             && reply.is_some()
@@ -827,15 +833,22 @@ impl Owner {
             self.listen();
         }
         let Some(update) = instant else {
+            self.instant_browser = false;
             self.prepare_brain(BrainInput::Text(text), reply);
             return;
         };
         self.hud_command = Some(Arc::from(text));
-        self.submit_instant(update, reply).await;
+        self.submit_instant(update, instant_browser, reply).await;
     }
 
-    pub(super) async fn submit_instant(&mut self, update: Update, reply: Option<Reply<()>>) {
+    pub(super) async fn submit_instant(
+        &mut self,
+        update: Update,
+        browser: bool,
+        reply: Option<Reply<()>>,
+    ) {
         self.instant_turn = true;
+        self.instant_browser = browser;
         self.submit(
             Envelope {
                 session_id: self.status.session_id.clone(),
@@ -1488,6 +1501,7 @@ impl Owner {
             self.hud_command = None;
         }
         self.instant_turn = false;
+        self.instant_browser = false;
         self.settle_turn().await;
         false
     }
@@ -1661,9 +1675,17 @@ impl Owner {
                     self.queue_voice(text);
                     return;
                 }
+                let window = self.last.as_ref().and_then(|o| o.active_window.as_ref());
                 if self.status.state == Running
                     || self.job.is_some()
-                    || (self.desktop.capabilities().capture && instant::parse(&text).is_some())
+                    || (self.desktop.capabilities().capture
+                        && instant::parse_with(
+                            &text,
+                            window,
+                            self.last_scroll,
+                            std::time::Instant::now(),
+                        )
+                        .is_some())
                 {
                     self.command(CommandOrigin::CommittedSpeech, text, None)
                         .await;

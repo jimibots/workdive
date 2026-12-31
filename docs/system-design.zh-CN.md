@@ -291,7 +291,7 @@ flowchart TB
 | `owner/feedback.rs` | 动作反馈（Done/失败）回流给发起方与确认者 |
 | `gate.rs` | `RepeatGuard`、`ProgressGuard`（连续 3 次无屏幕/焦点进展则暂停）、`destructive()`、`requires_review()`、`recheck()`、`restrict_execution_mode()`（只允许收紧） |
 | `motion.rs` | 把已定位目标翻译成后端原语；点击间隔上限；轨迹回放 |
-| `instant.rs` | 识别「open …」「clear」「scroll down」等本地短指令，直接生成 `Update` 绕过模型 |
+| `instant.rs` | 本地即时命令（不走模型、仍过准入与审查）：`clear` / 滚动（`scroll up\|down [N]`、`page up\|down`、`a page`、`half a page`、`a little`）/ `open <url 或裸域名>` / 浏览器快捷键（`next\|previous tab`、`select all`、`reload`、`back`、`forward`、`find`、`new tab`，仅当前台窗口为浏览器）/ `zoom in\|out` / `press <组合键>` / `type <文本>` / `again`、`a little more`、`another page`（15 s 内重复上次滚动）。`parse_with(text, active_window, last_scroll, now)` 为统一入口；读起来像任务的句子（含连接词、冠词开头、超长）返回 `None` 退回模型 |
 | `block.rs` / `work.rs` | 动作块（`Update::Block`，1~16 步，一次提交、连续执行，无需每步模型往返）：仅输入步骤的 fast 块跳过每步截图/校验、只在收尾取一帧；含点按/滚动/拖动的 guarded 块保持逐步截图与校验 |
 | `validation.rs` | `Update` 结构校验与归一化 |
 | `claim.rs` | `DesktopClaim` 单写锁 |

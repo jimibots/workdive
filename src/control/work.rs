@@ -64,6 +64,12 @@ pub(super) struct Work {
     /// The editable-focus evidence admission read from the screen for the
     /// current block. Recorded on the owner for the rest of a fast block.
     pub focus_editable: Option<bool>,
+    /// Set by the owner when this step executed a scroll: copied back into
+    /// `Owner::last_scroll` so `again` / `a little more` can repeat it.
+    pub last_scroll: Option<instant::LastScroll>,
+    /// True when this instant command is a browser shortcut: the chord is only
+    /// sent if the live foreground window is still a browser.
+    pub browser_guard: bool,
 }
 
 /// True when `after` shows no meaningful change from `before` anywhere, the
@@ -686,21 +692,23 @@ impl Work {
                 ));
             }
         }
-        let mut before = if instant && matches!(update, Update::Ready(Action::Key { .. })) {
-            let fresh = if pin.is_some() {
-                self.before().await?
+        let mut before =
+            if instant && self.browser_guard && matches!(update, Update::Ready(Action::Key { .. }))
+            {
+                let fresh = if pin.is_some() {
+                    self.before().await?
+                } else {
+                    self.capture(self.capture_request.clone()).await?
+                };
+                if !instant::is_browser(fresh.active_window.as_ref()) {
+                    return Ok(ResultMsg::Failed(
+                        "Focused window is no longer a browser".into(),
+                    ));
+                }
+                fresh
             } else {
-                self.capture(self.capture_request.clone()).await?
+                self.before().await?
             };
-            if !instant::is_browser(fresh.active_window.as_ref()) {
-                return Ok(ResultMsg::Failed(
-                    "Focused window is no longer a browser".into(),
-                ));
-            }
-            fresh
-        } else {
-            self.before().await?
-        };
         // The baseline for the adaptive settle: the frame the action intends
         // to change.
         self.before_for_settle = Some(before.clone());

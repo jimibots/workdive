@@ -6,6 +6,29 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.16 — 2026-12-31
+
+扩展本地「即时命令」：常见的高频短句在送给模型之前就被识别并直接生成动作，**不走模型**（仍过准入、安全门控与审查）。参考 Freefall 的 `instant` 文法，把原来约 10 条的覆盖面扩到 20+ 条，并统一入口、补上「重复上次滚动」。
+
+### 新增即时命令（`src/control/instant.rs`）
+- **缩放**：`zoom in` / `zoom out`（macOS 用 `Cmd`，其它平台 `Ctrl` + `=`/`-`）。
+- **按键**：`press <组合键>`，如 `press cmd+t`、`press enter`、`press ctrl+shift+tab`；未知键名不匹配（`press the button` 回退模型）。支持 `cmd++`。
+- **输入**：`type <文本>` / `输入 <文本>`，整串字面量直送当前焦点；像任务的句子（`type a reply to Anna`、冠词开头、含连接词）回退模型；显式引号按字面输入。
+- **打开**：`open <url>`、`open <裸域名>`（`open example.com` → `https://example.com`）。
+- **滚动自然说法**：`scroll down a page`、`half a page`、`a little`、`scroll down 2 pages`。
+- **重复上次滚动**：`again` / `a little more` / `another page`（15 秒窗口；`a little more` 为半幅；没有上次滚动则 `again` 回退模型、`another page` 滚一页向下）。
+- **浏览器快捷键扩到 9 条**：新增 `new tab` / `新标签页`；全部仅前台窗口是浏览器时生效。
+- 统一入口 `parse_with(text, active_window, last_scroll, now) -> Option<Parsed>`：解析结果带 `browser` 标记，浏览器专属快捷键在执行时**再核对一次当前前台窗口仍是浏览器**（`Work::browser_guard`），其它按键（如 `press cmd+t`）不再被误判为浏览器专属。
+
+### 修复「即时命令要先付一次抓屏」的问题
+- `command()` 里用统一入口 `parse_with`，`active_window` 取最近一帧的 `active_window`（`self.last`），`next tab`、`reload` 这类浏览器快捷键从「抓帧→识别」变成**零额外抓屏**识别；`Completion::Prompt` 里的 `parse_browser` 只作为无近期帧时的兜底。
+
+### 状态与测试
+- `Owner` 新增 `last_scroll: Option<instant::LastScroll>`（`Work` 透传、`record_work` 回写）：任何成功执行的 `Action::Scroll`（即时命令或模型调用）都会记录 `(Instant, delta)`，供 `again` / `a little more` / `another page` 使用；暂停/终止不清空（15 秒窗口由时间本身决定）。
+- `src/control/instant.rs` 单测扩到 9 项：原有 5 项 + `zoom_and_press_parse_to_platform_chords`、`type_types_literal_text_and_leaves_tasks_to_the_model`、`open_accepts_urls_and_bare_domains_only`、`again_repeats_the_last_scroll_only_inside_the_window`。
+- `tests/control_suite.rs` 新增 2 项集成测试：`extended_instant_commands_run_locally_without_the_model_or_a_capture`（zoom/press/type/裸域名/任务句回退模型）、`again_repeats_the_last_scroll_and_expires_after_fifteen_seconds`。
+- 全量 `cargo test` 通过；`cargo fmt`、clippy 无新增；版本 0.7.15 → 0.7.16（全仓含七份 README）。
+
 ## v0.7.15 — 2026-12-30
 
 新增 GitHub 镜像仓库 `https://github.com/jimibots/workdive`，并让每次提交同时推送到 Gitee 与 GitHub；GitHub 推送失败不重试，留待网络恢复后统一补推。

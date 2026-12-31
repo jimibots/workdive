@@ -122,6 +122,8 @@ pub(super) struct Owner {
     decider_calls_saved: u64,
     bytes_avoided: u64,
     block: Option<block::BlockRun>,
+    /// The last scroll that ran (instant or model), for `again` / `a little more`.
+    last_scroll: Option<instant::LastScroll>,
     repeats: gate::RepeatGuard,
     pending: Option<Pending>,
     active_command: Option<ToolCall>,
@@ -130,6 +132,8 @@ pub(super) struct Owner {
     has_partial: bool,
     review_observation: Option<u64>,
     instant_turn: bool,
+    /// The running instant command is a browser shortcut (live browser recheck).
+    instant_browser: bool,
     command_origin: Option<CommandOrigin>,
     /// Spoken instructions heard while a turn was still running; each is
     /// replayed as the next turn once the current one settles (voice never
@@ -234,6 +238,7 @@ impl Owner {
             decider_calls_saved: 0,
             bytes_avoided: 0,
             block: None,
+            last_scroll: None,
             repeats: gate::RepeatGuard::default(),
             pending: None,
             active_command: None,
@@ -242,6 +247,7 @@ impl Owner {
             has_partial: false,
             review_observation: None,
             instant_turn: false,
+            instant_browser: false,
             command_origin: None,
             queued_voice: VecDeque::new(),
             command_acted: false,
@@ -1149,7 +1155,7 @@ impl Owner {
                         && caps.input_injection
                         && let Some(update) = instant::parse_browser(text, active)
                     {
-                        self.submit_instant(update, reply).await;
+                        self.submit_instant(update, true, reply).await;
                         return;
                     }
                 }
@@ -1394,6 +1400,8 @@ impl Owner {
                 .as_ref()
                 .is_some_and(|run| run.is_fast() && run.completed() > 0),
             focus_editable: self.block_focus,
+            last_scroll: self.last_scroll,
+            browser_guard: self.instant_browser,
         }
     }
 
@@ -1737,6 +1745,10 @@ impl Owner {
         // spatial step keeps the per-step capture and verification.
         let fast_block = self.block.as_ref().is_some_and(block::BlockRun::is_fast);
         let block_final = !fast_block || self.block.as_ref().is_some_and(block::BlockRun::is_last);
+        let scroll_delta = match &update {
+            Update::Ready(Action::Scroll { delta, .. }) => Some(*delta),
+            _ => None,
+        };
         self.job = Some(Box::pin(async move {
             let mut progress = None;
             let result = async {
@@ -1813,6 +1825,17 @@ impl Owner {
             .await;
             if !fragment {
                 cues.send(HudCueKind::ActionFinished);
+            }
+            if let Some(delta) = scroll_delta
+                && matches!(
+                    result,
+                    Ok(ResultMsg::Executed { .. } | ResultMsg::Verified(_))
+                )
+            {
+                work.last_scroll = Some(instant::LastScroll {
+                    at: std::time::Instant::now(),
+                    delta,
+                });
             }
             (
                 work,

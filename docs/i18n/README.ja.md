@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.15"><img alt="Release v0.7.15" src="https://img.shields.io/badge/release-v0.7.15-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.16"><img alt="Release v0.7.16" src="https://img.shields.io/badge/release-v0.7.16-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.15 概要：デスクトップエージェントと Android アプリが 1 つのエンジンを共有" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.16 概要：デスクトップエージェントと Android アプリが 1 つのエンジンを共有" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.15 アーキテクチャ：デスクトップランタイムと Android エージェントの経路" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.16 アーキテクチャ：デスクトップランタイムと Android エージェントの経路" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>上：デスクトップエージェントと Android アプリは 1 つのエンジンを共有します（v0.7.15）。下：3 つの信頼境界 — エントリーポイント、Confirm ゲートを備えたローカル単一ライターランタイム、各プラットフォームのバックエンド。Android ではアクセシビリティのスクリーンショットが画面共有の同意ダイアログを置き換えます。</sub>
+<sub>上：デスクトップエージェントと Android アプリは 1 つのエンジンを共有します（v0.7.16）。下：3 つの信頼境界 — エントリーポイント、Confirm ゲートを備えたローカル単一ライターランタイム、各プラットフォームのバックエンド。Android ではアクセシビリティのスクリーンショットが画面共有の同意ダイアログを置き換えます。</sub>
 
 </div>
 
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 公式のビルド済みバイナリと `SHA256SUMS` は [Gitee Releases](https://gitee.com/jimibot/workdive/releases) にのみ公開されています。第三者のダウンロードサイトは本プロジェクトと無関係なので、実行前にハッシュを照合してください。
 
 <details>
-<summary>v0.7.15 ビルド済みアーカイブと初回起動の注意</summary>
+<summary>v0.7.16 ビルド済みアーカイブと初回起動の注意</summary>
 
 | プラットフォーム | アーカイブ | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # ローカル環境チェック
 | --- | --- | --- | --- | --- | --- |
 | **A. 1 ターンに 1 操作**（0.7.2 以前の既定） | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. guarded ブロック：9 回のクリック**（ステップごとにキャプチャ + 検証） | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. fast ブロック：文字列全体 + Enter**（0.7.15） | 1 | **1.25 s** | 2 | 0 | — |
+| **C. fast ブロック：文字列全体 + Enter**（0.7.16） | 1 | **1.25 s** | 2 | 0 | — |
 | **D. fast ブロック：9 回のキー操作**（それでも最後に 1 フレーム） | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C は **11.0 s → 1.25 s（約 8.8 倍）**：モデルの往復 1 回、式を一度に入力、フレームは開始時と終了時の各 1 枚。B と比べると **28.3 s → 1.25 s（約 22 倍）** です。fast ブロックはステップごとのキャプチャとクラウド検証を省くためです。

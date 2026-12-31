@@ -7908,3 +7908,165 @@ async fn look_back_finds_a_recent_frame_and_refuses_when_history_is_empty() {
         "the current observation must stay the live frame"
     );
 }
+
+#[tokio::test]
+async fn extended_instant_commands_run_locally_without_the_model_or_a_capture() {
+    let io = duplex_harness();
+    let control = start_control(
+        config(),
+        Arc::new(SwitchingDesktop(io.clone())),
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            brain: io.clone(),
+            speech: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    let waited = |control: &ControlHandle| {
+        let control = control.clone();
+        async move {
+            timeout(Duration::from_secs(2), async {
+                loop {
+                    let status = control.status().await.unwrap();
+                    if status.state == SessionState::Listening {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    };
+
+    // zoom in / zoom out: platform primary modifier, no model, no capture.
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    for (command, key) in [("zoom in", "="), ("zoom out", "-")] {
+        control.command(command.into()).await.unwrap();
+        waited(&control).await;
+        let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+        assert!(
+            matches!(
+                applied.as_slice(),
+                [(_, Primitive::Key { chord })] if chord == &[primary, key]
+            ),
+            "{command}: {applied:?}"
+        );
+    }
+
+    // press <chord>: a bare chord goes straight to the desktop.
+    control.command("press cmd+t".into()).await.unwrap();
+    waited(&control).await;
+    let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+    assert!(
+        matches!(
+            applied.as_slice(),
+            [(_, Primitive::Key { chord })] if chord == &["Cmd", "t"]
+        ),
+        "press cmd+t: {applied:?}"
+    );
+    assert!(io.brains.lock().unwrap().is_empty());
+    assert!(io.checks.lock().unwrap().is_empty());
+
+    // type <text>: literal text straight to the focused field, one apply.
+    control.command("type hello world".into()).await.unwrap();
+    waited(&control).await;
+    let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+    assert!(
+        matches!(
+            applied.as_slice(),
+            [(_, Primitive::Text(text))] if text == "hello world"
+        ),
+        "type hello world: {applied:?}"
+    );
+    assert!(io.brains.lock().unwrap().is_empty());
+
+    // A task that starts with "type" must still reach the model.
+    control
+        .command("type a reply to Anna".into())
+        .await
+        .unwrap();
+    until_inputs(&io, 1).await;
+    assert!(matches!(
+        &io.brain_inputs.lock().unwrap()[0],
+        BrainInput::Text(text) if text == "type a reply to Anna"
+    ));
+    assert!(io.applied.lock().unwrap().is_empty());
+
+    // A bare domain opens through the URL path; no model.
+    io.brains.lock().unwrap().clear();
+    control.command("open example.com".into()).await.unwrap();
+    waited(&control).await;
+    assert!(io.brains.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn again_repeats_the_last_scroll_and_expires_after_fifteen_seconds() {
+    let io = duplex_harness();
+    let control = io.start().await;
+    let waited = |control: &ControlHandle| {
+        let control = control.clone();
+        async move {
+            timeout(Duration::from_secs(2), async {
+                loop {
+                    if control.status().await.unwrap().state == SessionState::Listening {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    };
+    // No previous scroll yet: again is not an instant command and the model
+    // decides what the word means.
+    control.command("again".into()).await.unwrap();
+    until_inputs(&io, 1).await;
+    assert!(matches!(
+        &io.brain_inputs.lock().unwrap()[0],
+        BrainInput::Text(text) if text == "again"
+    ));
+
+    io.brains.lock().unwrap().clear();
+    control.command("scroll down 5".into()).await.unwrap();
+    waited(&control).await;
+    let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+    assert!(
+        matches!(
+            applied.as_slice(),
+            [(_, Primitive::Scroll { delta: -5, .. })]
+        ),
+        "scroll down 5: {applied:?}"
+    );
+    control.command("again".into()).await.unwrap();
+    waited(&control).await;
+    let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+    assert!(
+        matches!(
+            applied.as_slice(),
+            [(_, Primitive::Scroll { delta: -5, .. })]
+        ),
+        "again: {applied:?}"
+    );
+    control.command("a little more".into()).await.unwrap();
+    waited(&control).await;
+    let applied = std::mem::take(&mut *io.applied.lock().unwrap());
+    assert!(
+        matches!(
+            applied.as_slice(),
+            [(_, Primitive::Scroll { delta: -3, .. })]
+        ),
+        "a little more: {applied:?}"
+    );
+}
