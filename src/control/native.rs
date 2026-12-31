@@ -12,15 +12,15 @@ use super::*;
 /// macOS). A plain text field only; secure fields and secure input give None.
 /// Never logged, never sent to a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ScreenText {
-    pub title: String,
-    pub app: Option<String>,
-    pub focused_value: Option<String>,
+pub(crate) struct ScreenText {
+    pub(crate) title: String,
+    pub(crate) app: Option<String>,
+    pub(crate) focused_value: Option<String>,
 }
 
 impl ScreenText {
     /// Case-insensitive substring test over every piece of on-screen text.
-    pub(super) fn contains(&self, needle: &str) -> bool {
+    pub(crate) fn contains(&self, needle: &str) -> bool {
         let needle = needle.trim().to_lowercase();
         if needle.is_empty() {
             return false;
@@ -40,7 +40,7 @@ impl ScreenText {
 /// Read the local screen text for an observation. The focused control's value
 /// is only trusted while the focused application matches the active window's
 /// app, so a different window's text cannot prove the action took effect.
-pub(super) fn screen_text(observation: &Observation) -> Option<ScreenText> {
+pub(crate) fn screen_text(observation: &Observation) -> Option<ScreenText> {
     let window = observation.active_window.as_ref()?;
     let title = window.title.clone();
     let app = window.app.clone();
@@ -60,15 +60,6 @@ fn focused_value_for(_observation: &Observation) -> Option<String> {
 #[cfg(not(target_os = "macos"))]
 fn focused_value_for(_observation: &Observation) -> Option<String> {
     None
-}
-
-/// A stable 64-bit digest of a piece of text for local predicate comparison.
-/// The text itself never leaves the control layer.
-pub(super) fn digest(text: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
 }
 
 pub(super) fn focused(observation: &Observation, target: &str) -> bool {

@@ -621,7 +621,12 @@ impl Verify for Gateway {
                     Some(OsPredicate::WindowTitleContains(text)) => {
                         input["predicate"] = json!({"type":"window_title_contains", "text":text});
                     }
-                    Some(OsPredicate::ClipboardMatches { .. }) | None => {}
+                    // Local-only proofs stay local: neither is sent to a
+                    // remote verifier (no new wire type).
+                    Some(OsPredicate::ScreenTextContains { .. })
+                    | Some(OsPredicate::FocusedTextMatches { .. })
+                    | Some(OsPredicate::ClipboardMatches { .. })
+                    | None => {}
                 }
                 Ok(input)
             })

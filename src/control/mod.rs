@@ -16,6 +16,7 @@ mod gate;
 mod instant;
 mod motion;
 mod native;
+pub(crate) use native::{ScreenText, screen_text as native_screen_text};
 mod owner;
 mod pump;
 pub mod validation;

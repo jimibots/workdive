@@ -31,6 +31,10 @@ pub(super) struct Work {
     /// Client captures return to their own slot and never become Brain feedback.
     pub client_frame: bool,
     pub last: Option<Observation>,
+    /// Attach a local screen-text proof predicate from the model's quoted
+    /// expected effect, so a confirming title or focused value ends the step
+    /// without a remote visual call.
+    pub local_proof: bool,
     /// Policy lists from `[policy]` / `[privacy]`, checked before any review.
     pub config_policy: crate::config::PolicySettings,
     pub config_privacy: crate::config::PrivacySettings,
@@ -156,6 +160,50 @@ fn rect_within(inner: crate::desktop::Rect, outer: crate::desktop::Rect) -> bool
         && inner.y >= outer.y
         && inner_right <= outer_right
         && inner_bottom <= outer_bottom
+}
+
+/// The local predicate that proves a text entry: the focused control's value
+/// must digest to what the entry was expected to leave behind. Only offered
+/// when the focused value is readable before typing (prior text + typed text);
+/// elsewhere no proof is attached and the ordinary executed path stays.
+fn typed_proof(before: &Observation, text: &str) -> Option<OsPredicate> {
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let prior = native::screen_text(before)?.focused_value?;
+    Some(OsPredicate::FocusedTextMatches {
+        expected_digest: crate::models::text_digest(&format!("{prior}{text}")),
+    })
+}
+
+/// The first quoted fragment of an `expected_effect` (ascii double quotes,
+/// typographic quotes, corner brackets or backticks), 2 to 80 characters and
+/// without control characters. `None` when the description has no quote: an
+/// unquoted expectation is prose, not a text that must appear on screen.
+fn local_text_proof(expected_effect: &str) -> Option<String> {
+    const PAIRS: &[(char, char)] = &[
+        ('"', '"'),
+        ('\u{201c}', '\u{201d}'),
+        ('\u{300c}', '\u{300d}'),
+        ('`', '`'),
+        ('\u{2018}', '\u{2019}'),
+    ];
+    for &(open, close) in PAIRS {
+        let mut rest = expected_effect;
+        while let Some(start) = rest.find(open) {
+            let after = &rest[start + open.len_utf8()..];
+            let Some(end) = after.find(close) else {
+                break;
+            };
+            let text = after[..end].trim();
+            let chars = text.chars().count();
+            if (2..=80).contains(&chars) && !text.chars().any(char::is_control) {
+                return Some(text.to_owned());
+            }
+            rest = &after[end + close.len_utf8()..];
+        }
+    }
+    None
 }
 
 // A sequence of inconclusive tool results must not drive an unbounded
@@ -925,6 +973,10 @@ impl Work {
                 target,
                 expected_effect,
             } => {
+                if predicate.is_none() && self.local_proof {
+                    predicate = local_text_proof(&expected_effect)
+                        .map(|text| OsPredicate::ScreenTextContains { text });
+                }
                 effect = expected_effect;
                 match intent.to_ascii_lowercase().as_str() {
                     "clipboard_paste" => {
@@ -1053,10 +1105,48 @@ impl Work {
                 }
             }
             Update::Ready(Action::Key { chord }) => {
-                (self.apply(&before, Primitive::Key { chord }).await?, None)
+                let receipt = self.apply(&before, Primitive::Key { chord }).await?;
+                // After Enter/Tab/Backspace a deterministic key can be proven
+                // by the focused value when the model quoted what it expects;
+                // the key has no expected_effect text of its own, so only the
+                // textual verification path (below) can attach one.
+                (receipt, None)
             }
             Update::Ready(Action::Text(text)) => {
-                (self.apply(&before, Primitive::Text(text)).await?, None)
+                let receipt = self.apply(&before, Primitive::Text(text.clone())).await?;
+                // Typing is a deterministic text entry: when the focused
+                // control's value is readable before and after, the local
+                // proof confirms it (same digest) without a remote visual call.
+                // Anything less stays the ordinary executed path, so a working
+                // step never becomes a retry.
+                if self.local_proof
+                    && !instant
+                    && let Some(proof) = typed_proof(&before, &text)
+                {
+                    if let Ok(after) = self.after(receipt).await {
+                        let verdict = crate::models::verify::evaluate(
+                            &crate::models::Check {
+                                target_roi: None,
+                                before: before.clone(),
+                                after: after.clone(),
+                                expected_effect: format!("Typed {text}"),
+                                stop_condition: None,
+                                predicate: Some(proof),
+                            },
+                            None,
+                        );
+                        if matches!(verdict, Verdict::Confirmed { .. }) {
+                            return Ok(ResultMsg::Verified(Evidence {
+                                observation_id: after.observation_id,
+                                verdict,
+                                elapsed: receipt.completed_at.saturating_duration_since(started_at),
+                            }));
+                        }
+                        // Not confirmed: the owner recaptures as usual.
+                        self.last = None;
+                    }
+                }
+                (receipt, None)
             }
             Update::Ready(Action::Scroll {
                 target: Target::Point(target),
@@ -1350,5 +1440,96 @@ mod adaptive_settle_tests {
     fn identical_frames_are_unchanged_and_a_repaint_is_not() {
         assert!(frame_is_unchanged(&frame(1, 10), &frame(2, 10)));
         assert!(!frame_is_unchanged(&frame(1, 10), &frame(2, 200)));
+    }
+}
+
+#[cfg(test)]
+mod local_proof_tests {
+    use super::*;
+
+    fn with_focus(focused: Option<&str>) -> Observation {
+        Observation {
+            observation_id: 1,
+            captured_at: Instant::now(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 4,
+            },
+            frame: Arc::new(image::RgbaImage::new(8, 4)),
+            monitors: Vec::new(),
+            active_window: Some(crate::desktop::WindowInfo {
+                editable: Some(true),
+                id: "w1".into(),
+                title: "Notes".into(),
+                app: Some("Notes".into()),
+                bounds: None,
+            }),
+            pointer: None,
+        }
+    }
+
+    #[test]
+    fn a_quoted_expectation_becomes_a_local_screen_text_proof() {
+        assert_eq!(
+            local_text_proof("The title bar shows \u{201c}Saved\u{201d}"),
+            Some("Saved".into())
+        );
+        assert_eq!(
+            local_text_proof("banner says \"Done\""),
+            Some("Done".into())
+        );
+        assert_eq!(
+            local_text_proof("显示\u{300c}已完成\u{300d}"),
+            Some("已完成".into())
+        );
+        // Prose without a quote is not a proof text.
+        assert_eq!(local_text_proof("the dialog closed"), None);
+        // Too short or with control characters is refused.
+        assert_eq!(local_text_proof("\"x\""), None);
+        assert_eq!(local_text_proof("\"a\nb\""), None);
+    }
+
+    #[test]
+    fn typing_proves_the_focused_value_only_when_it_is_readable() {
+        // Without a focused value (no AX / non-macOS / not a text field) no
+        // proof is offered and the ordinary executed path remains.
+        assert_eq!(typed_proof(&with_focus(None), "hello"), None);
+        // Empty text or control characters are refused.
+        assert_eq!(typed_proof(&with_focus(None), ""), None);
+        assert_eq!(typed_proof(&with_focus(None), "a\nb"), None);
+    }
+
+    #[test]
+    fn a_screen_text_proof_confirms_on_a_title_hit_and_stays_uncertain_on_a_miss() {
+        let evaluate = |text: &str| {
+            crate::models::verify::evaluate(
+                &Check {
+                    target_roi: None,
+                    before: with_focus(None),
+                    after: with_focus(None),
+                    expected_effect: "saved".into(),
+                    stop_condition: None,
+                    predicate: Some(OsPredicate::ScreenTextContains { text: text.into() }),
+                },
+                None,
+            )
+        };
+        // The fixture's active window title is "Notes".
+        assert_eq!(
+            evaluate("note"),
+            Verdict::Confirmed {
+                reason: "Screen text matches".into()
+            }
+        );
+        // A miss is uncertain, never a contradiction: the visual verifier
+        // still decides and a working step does not turn into a retry.
+        assert_eq!(
+            evaluate("Saved"),
+            Verdict::Uncertain {
+                reason: "Screen text does not match".into()
+            }
+        );
     }
 }

@@ -1525,6 +1525,7 @@ impl Owner {
             capture_request: self.capture_request.clone(),
             client_frame: false,
             last: self.last.clone(),
+            local_proof: self.config.local_proof,
             config_policy: self.config.policy.clone(),
             config_privacy: self.config.privacy.clone(),
             review_policy: self.config.review_policy,

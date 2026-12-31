@@ -82,7 +82,7 @@ fn unknown() -> Verdict {
     }
 }
 
-pub(super) fn evaluate(check: &Check, roi: Option<Rect>) -> Verdict {
+pub(crate) fn evaluate(check: &Check, roi: Option<Rect>) -> Verdict {
     match &check.predicate {
         Some(OsPredicate::WindowTitleContains(needle)) => {
             let Some(window) = &check.after.active_window else {
@@ -127,8 +127,61 @@ pub(super) fn evaluate(check: &Check, roi: Option<Rect>) -> Verdict {
             "Clipboard matches",
             "Clipboard does not match",
         ),
+        // Local screen-text proofs: a hit confirms, a miss stays uncertain so
+        // the visual verifier still gets its say; never a contradiction.
+        Some(
+            predicate @ (OsPredicate::ScreenTextContains { .. }
+            | OsPredicate::FocusedTextMatches { .. }),
+        ) => {
+            let screen = local_screen_text(&check.after);
+            screen_text_verdict(predicate, screen.as_ref())
+        }
         None => pixel_change(check, roi),
     }
+}
+
+/// Decide a local screen-text proof from the screen text it was given. A
+/// match confirms; anything else (no text, no focused value, a different
+/// value) stays uncertain so the visual verifier still decides — never a
+/// contradiction, so a proof can not turn a working path into a retry.
+fn screen_text_verdict(
+    predicate: &OsPredicate,
+    screen: Option<&crate::control::ScreenText>,
+) -> Verdict {
+    match predicate {
+        OsPredicate::ScreenTextContains { text } => match screen {
+            Some(screen) if screen.contains(text) => Verdict::Confirmed {
+                reason: "Screen text matches".into(),
+            },
+            Some(_) => Verdict::Uncertain {
+                reason: "Screen text does not match".into(),
+            },
+            None => unknown(),
+        },
+        OsPredicate::FocusedTextMatches { expected_digest } => {
+            match screen.and_then(|screen| screen.focused_value.as_deref()) {
+                Some(value) if crate::models::text_digest(value) == *expected_digest => {
+                    Verdict::Confirmed {
+                        reason: "Focused text matches".into(),
+                    }
+                }
+                Some(_) => Verdict::Uncertain {
+                    reason: "Focused text does not match".into(),
+                },
+                None => unknown(),
+            }
+        }
+        _ => unknown(),
+    }
+}
+
+/// The local screen text of an observation, for the local proof predicates.
+/// Implemented by the platform reader (`native::screen_text`) so the verify
+/// layer stays independent of desktop code. Alt: verify calls crate::control::native.
+fn local_screen_text(
+    observation: &crate::desktop::Observation,
+) -> Option<crate::control::ScreenText> {
+    crate::control::native_screen_text(observation)
 }
 
 fn pixel_change(check: &Check, explicit: Option<Rect>) -> Verdict {

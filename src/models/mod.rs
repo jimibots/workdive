@@ -398,6 +398,12 @@ pub struct Check {
     pub predicate: Option<OsPredicate>,
 }
 
+/// A stable 64-bit digest of a piece of text for local predicate comparison
+/// (`FocusedTextMatches`). The text itself never leaves the control layer.
+pub fn text_digest(text: &str) -> u64 {
+    xxhash_rust::xxh3::xxh3_64(text.as_bytes())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OsPredicate {
     FocusChanged,
@@ -406,6 +412,18 @@ pub enum OsPredicate {
     ClipboardMatches {
         expected_digest: u64,
         actual_digest: u64,
+    },
+    /// Local only: the screen text (active window title, app name or the
+    /// focused control's value) contains this text. A hit confirms; a miss
+    /// stays uncertain rather than contradicting, so a proof never turns a
+    /// working path into a retry. The text never leaves the control layer.
+    ScreenTextContains {
+        text: String,
+    },
+    /// Local only: the focused control's text digest matches what typing was
+    /// expected to leave there. Equality confirms; inequality stays uncertain.
+    FocusedTextMatches {
+        expected_digest: u64,
     },
 }
 

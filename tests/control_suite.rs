@@ -8024,6 +8024,85 @@ impl DesktopBackend for TitledDesktop {
     }
 }
 
+/// A quoted expectation in a semantic action is proved locally when the
+/// window title shows it: the step carries a `ScreenTextContains` predicate.
+/// Without a quote no predicate is attached.
+#[tokio::test]
+async fn a_quoted_expectation_confirms_from_the_local_window_title() {
+    let io = Arc::new(Harness::default());
+    let title = Arc::new(std::sync::Mutex::new("Notes - Saved".to_string()));
+    let desktop = Arc::new(TitledDesktop {
+        inner: io.clone(),
+        title,
+    });
+    let control = start_control(
+        config(),
+        desktop,
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    let quoted = submit(
+        &control,
+        Update::SemanticAction {
+            intent: "clipboard_paste".into(),
+            target: "Saved".into(),
+            expected_effect: "The title bar shows \"Saved\"".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(quoted, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{quoted:?}"
+    );
+    {
+        let checks = io.checks.lock().unwrap();
+        assert!(
+            checks.iter().any(|check| matches!(
+                &check.predicate,
+                Some(workdive::models::OsPredicate::ScreenTextContains { text }) if text == "Saved"
+            )),
+            "{:?}",
+            checks.iter().map(|c| &c.predicate).collect::<Vec<_>>()
+        );
+    }
+    // Without a quote there is no local proof predicate.
+    io.checks.lock().unwrap().clear();
+    let prose = submit(
+        &control,
+        Update::SemanticAction {
+            intent: "clipboard_paste".into(),
+            target: "done".into(),
+            expected_effect: "the dialog closed".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(prose, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{prose:?}"
+    );
+    let checks = io.checks.lock().unwrap();
+    assert!(
+        checks.iter().all(|check| !matches!(
+            check.predicate,
+            Some(workdive::models::OsPredicate::ScreenTextContains { .. })
+        )),
+        "{:?}",
+        checks.iter().map(|c| &c.predicate).collect::<Vec<_>>()
+    );
+}
+
 #[tokio::test]
 async fn look_back_finds_a_recent_frame_and_refuses_when_history_is_empty() {
     let io = Arc::new(Harness::default());

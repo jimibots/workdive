@@ -50,6 +50,8 @@ partial_addressability = false
 wait_text = true
 # Do not re-upload a frame identical to the last one in the same chat epoch.
 frame_dedup = true
+# Prove an action locally from the screen text when the description quotes it.
+local_proof = true
 
 # Effects refused before any review even in Standard execution.
 [policy]
