@@ -1004,11 +1004,6 @@ impl Owner {
         }
     }
 
-    /// The session log entries the panel renders, oldest first.
-    pub(super) fn session_log_entries(&self) -> Vec<crate::session_log::Entry> {
-        self.session_log.entries()
-    }
-
     pub(super) fn refresh_local_panel(&self) {
         if !self.runtime.handle_panel_locally {
             return;
