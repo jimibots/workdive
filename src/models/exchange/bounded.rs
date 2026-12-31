@@ -51,6 +51,86 @@ fn preview_query(name: &str, arguments: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
+/// A complete streamed call's arguments (a JSON object), validated exactly as
+/// the accepted batch will validate them. Advisory: only used to start a risk
+/// question early; the answer is reused only for the identical action on the
+/// identical observation.
+fn preview_call_update(name: &str, arguments: &str) -> Option<crate::control::Update> {
+    let args: Value = serde_json::from_str(arguments).ok()?;
+    let (update, _) = crate::models::brain::tools::checked(
+        crate::models::brain::MotorMode::Unspecified,
+        name,
+        args,
+        true,
+    )
+    .ok()?;
+    Some(update)
+}
+
+/// One closed action_block step as `Update::Ready(action)`: the step's own
+/// action, validated by the same parser the accepted block uses. The owner
+/// prefetches risk for the step, so admission later can reuse it.
+fn preview_step_update(
+    motor: crate::models::brain::MotorMode,
+    step: Value,
+    chat: bool,
+) -> Option<crate::control::Update> {
+    use crate::control::Update;
+    let (Update::Block(block), _) = crate::models::brain::tools::checked(
+        motor,
+        "action_block",
+        serde_json::json!({"steps": [step]}),
+        chat,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    Some(Update::Ready(block.steps().first()?.clone().into()))
+}
+
+/// The grounding query of one closed action_block step, validated exactly as
+/// the accepted block will be; anything else is ignored.
+fn preview_step_query(
+    motor: crate::models::brain::MotorMode,
+    step: Value,
+    chat: bool,
+) -> Option<String> {
+    use crate::control::Update;
+    let (Update::Block(block), _) = crate::models::brain::tools::checked(
+        motor,
+        "action_block",
+        serde_json::json!({"steps": [step]}),
+        chat,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    let step = block.steps().first()?.clone();
+    let action = match Update::Ready(step.into()) {
+        Update::Ready(action) => action,
+        _ => return None,
+    };
+    let target = match &action {
+        crate::control::Action::Click { target, .. }
+        | crate::control::Action::Move { target }
+        | crate::control::Action::Scroll { target, .. } => target,
+        _ => return None,
+    };
+    match target {
+        crate::models::Target::Query(q) => {
+            let text = q.trim();
+            if text.is_empty() || text.starts_with('{') || text.parse::<f64>().is_ok() {
+                None
+            } else {
+                Some(text.to_owned())
+            }
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod preview_tests {
     use super::preview_query;
@@ -214,6 +294,12 @@ pub(in crate::models) trait Codec: Clone + Send + Sync + 'static {
     /// arrival order, drained once. Advisory: used only to warm a grounding
     /// cache before the batch is accepted. Default: none.
     fn take_previews(_reply: &mut Self::Reply) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+    /// Steps of a streamed `action_block` whose JSON object is already
+    /// closed, as `(tool name, step value)`, in arrival order, drained once.
+    /// Advisory like `take_previews`: only used to warm a grounding query.
+    fn take_closed_steps(_reply: &mut Self::Reply) -> Vec<(String, Value)> {
         Vec::new()
     }
     fn finish(
@@ -439,6 +525,29 @@ impl<C: Codec> Client<C> {
                 for (_, name, arguments) in previews {
                     if let Some(query) = preview_query(&name, &arguments) {
                         ctx.note_query_preview(&query);
+                    }
+                    // A complete single-call argument object: the accepted
+                    // batch will carry exactly this update. Hand it to the
+                    // owner so it can start the risk question early.
+                    if let Some(update) = preview_call_update(&name, &arguments) {
+                        ctx.note_update_preview(&update);
+                    }
+                }
+                // A streamed action_block reports each step as soon as that
+                // step's JSON object closes, so a grounded click inside the
+                // block warms the next-locate slot before the block is whole.
+                for (name, step) in C::take_closed_steps(&mut reply) {
+                    if name != "action_block" {
+                        continue;
+                    }
+                    if let Some(query) = preview_step_query(cfg.motor, step.clone(), C::CHAT) {
+                        ctx.note_query_preview(&query);
+                    }
+                    // The same closed step as it will be admitted (a one-step
+                    // block): risk can start before the rest of the block is
+                    // written.
+                    if let Some(update) = preview_step_update(cfg.motor, step, C::CHAT) {
+                        ctx.note_update_preview(&update);
                     }
                 }
             }

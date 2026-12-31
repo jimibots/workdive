@@ -363,6 +363,7 @@ impl Owner {
         }
         self.last = None;
         self.client_observation = None;
+        self.verdicts.clear();
         self.shapes.clear();
         let drained = self.drain_cancelled(true, cause).await;
         self.record_outcome(if state == Terminated {

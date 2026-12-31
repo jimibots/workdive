@@ -430,6 +430,21 @@ pub struct ControlSettings {
     /// original scroll/zoom/press/type/browser set, `extended` adds opening an
     /// app by name and site searches, `off` sends every phrase to the model.
     pub instant_commands: InstantCommands,
+    /// Background frame sampling that wakes post-action and
+    /// `wait on screen` waits as soon as the picture changes. `auto` runs it
+    /// only while a session is active; `off` keeps the original polling.
+    pub frame_stream: FrameStream,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameStream {
+    /// Sample the screen in the background while a session is Running.
+    Auto,
+    /// Kept as the shipped default until the sampler has had shadow runs:
+    /// the owner captures exactly as before.
+    #[default]
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -468,6 +483,7 @@ impl Default for ControlSettings {
             burst_pacing: None,
             risk_frame_max_age_ms: 100,
             instant_commands: InstantCommands::default(),
+            frame_stream: FrameStream::default(),
         }
     }
 }

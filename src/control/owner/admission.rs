@@ -260,6 +260,20 @@ impl SafetyAdmission {
                 work.decider_calls_saved += 1;
                 return Ok(AdmissionDecision::Allow);
             }
+            // A risk question already answered `Allow` for this exact action
+            // on this exact frame (prefetched while the model was still
+            // writing the turn) replaces the optional decider call. Review,
+            // errors and stale frames are never cached or reused.
+            if let Some(id) = work.last.as_ref().map(|o| o.observation_id)
+                && let Some(cache) = &work.verdicts
+                && cache.take_allow(&crate::control::verdict_cache::VerdictKey {
+                    observation_id: id,
+                    action: crate::control::verdict_cache::digest(update),
+                })
+            {
+                work.decider_calls_saved += 1;
+                return Ok(AdmissionDecision::Allow);
+            }
             let input = RiskInput {
                 update: update.clone(),
                 frame,

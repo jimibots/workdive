@@ -50,6 +50,9 @@ pub(in crate::models) struct Reply {
     saw_refusal_delta: bool,
     calls: BTreeMap<u64, PendingCall>,
     indices: HashMap<String, u64>,
+    /// Calls whose complete arguments were already reported to the advisory
+    /// preview (the same one chat codecs give `take_previews`).
+    previewed: Vec<u64>,
 }
 
 fn check_id(field: Option<&Value>) -> Result<Option<&str>, ModelError> {
@@ -414,6 +417,34 @@ impl Codec for ResponsesCodec {
     }
     fn text(reply: &Reply) -> &str {
         &reply.text
+    }
+    fn take_previews(reply: &mut Reply) -> Vec<(String, String, String)> {
+        // Same advisory signal the chat codec gives: a streamed call whose
+        // arguments have become a complete JSON object may warm a grounding
+        // cache. Nothing is executed from here.
+        let mut ready = Vec::new();
+        for (index, pending) in &reply.calls {
+            if reply.previewed.contains(index) || pending.call.id.trim().is_empty() {
+                continue;
+            }
+            if serde_json::from_str::<Value>(&pending.call.arguments)
+                .ok()
+                .is_some_and(|v| v.is_object())
+            {
+                ready.push((
+                    *index,
+                    pending.call.id.clone(),
+                    pending.call.name.clone(),
+                    pending.call.arguments.clone(),
+                ));
+            }
+        }
+        let mut out = Vec::new();
+        for (index, id, name, arguments) in ready {
+            reply.previewed.push(index);
+            out.push((id, name, arguments));
+        }
+        out
     }
     fn finish(&self, reply: Reply, completed: bool, _done: bool) -> Result<Assistant, ModelError> {
         if !completed {

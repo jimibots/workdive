@@ -120,11 +120,30 @@ pub struct Ctx {
 
 /// Fires with a descriptive query read from a mid-stream tool call.
 #[derive(Clone)]
-pub struct QueryPreview(std::sync::Arc<dyn Fn(&str) + Send + Sync>);
+pub struct QueryPreview {
+    query: std::sync::Arc<dyn Fn(&str) + Send + Sync>,
+    update: Option<std::sync::Arc<dyn Fn(&Update) + Send + Sync>>,
+}
 
 impl QueryPreview {
     pub fn new(f: impl Fn(&str) + Send + Sync + 'static) -> Self {
-        Self(std::sync::Arc::new(f))
+        Self {
+            query: std::sync::Arc::new(f),
+            update: None,
+        }
+    }
+
+    /// The query sink plus a sink for the whole validated `Update` of a
+    /// streamed call whose JSON arguments have just closed. The owner uses
+    /// the latter to start a risk question ahead of the accepted batch.
+    pub fn with_update(
+        query: impl Fn(&str) + Send + Sync + 'static,
+        update: impl Fn(&Update) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            query: std::sync::Arc::new(query),
+            update: Some(std::sync::Arc::new(update)),
+        }
     }
 }
 
@@ -137,7 +156,17 @@ impl std::fmt::Debug for QueryPreview {
 impl Ctx {
     pub fn note_query_preview(&self, query: &str) {
         if let Some(sink) = &self.query_preview {
-            (sink.0)(query);
+            (sink.query)(query);
+        }
+    }
+
+    /// A streamed tool call's JSON arguments are complete and validated: the
+    /// update is exactly what the accepted batch will carry.
+    pub fn note_update_preview(&self, update: &Update) {
+        if let Some(sink) = &self.query_preview
+            && let Some(on_update) = &sink.update
+        {
+            on_update(update);
         }
     }
     fn check_budget(&self) -> Result<(), ModelError> {

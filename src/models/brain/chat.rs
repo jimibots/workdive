@@ -36,6 +36,9 @@ pub(in crate::models) struct Reply {
     pub protocol_error: Option<String>,
     /// Call indices already reported as complete to the advisory preview.
     pub previewed: Vec<u64>,
+    /// Per call: how many leading `action_block` steps were already reported
+    /// as closed while that call's arguments are still streaming.
+    pub reported_steps: BTreeMap<u64, usize>,
 }
 
 #[derive(Default)]
@@ -325,6 +328,25 @@ impl Codec for Protocol {
         for (index, id, name, arguments) in ready {
             reply.previewed.push(index);
             out.push((id, name, arguments));
+        }
+        out
+    }
+    fn take_closed_steps(reply: &mut Reply) -> Vec<(String, Value)> {
+        let mut out = Vec::new();
+        for (index, call) in &reply.calls {
+            if call.name != "action_block" {
+                continue;
+            }
+            let already = reply.reported_steps.get(index).copied().unwrap_or(0);
+            for step in super::stream_json::closed_steps(&call.arguments) {
+                if step.index < already {
+                    continue;
+                }
+                if let Some(value) = super::stream_json::step_value(&step) {
+                    reply.reported_steps.insert(*index, step.index + 1);
+                    out.push((call.name.clone(), value));
+                }
+            }
         }
         out
     }

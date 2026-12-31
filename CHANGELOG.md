@@ -6,6 +6,33 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.18 — 2026-12-31
+
+五项提速方案 **I2 迭代**：A 信号版帧泵（`frame_stream`，默认 `off`）、B 流式 `action_block` 步骤闭合预览（`stream_json`）、C-1/D-2 风险判定预取缓存（`VerdictCache` + 流式预览风险预取）、Responses 适配器补 `take_previews`。继续不动单写者 Owner、16 槽观察池与物理确认三条地基。
+
+### A 信号版帧泵（`src/control/pump.rs`、`owner.rs`、`work.rs`）
+- 新增 `FramePump`：由 Owner 在进入 `Running` 时启动、离开时 drop；每 250 ms 用 `observe_passive` 抓一帧（**不占 16 槽池、不递增 `observation_id`**），`FrameGate` 判定变化后仅向 `watch` 通道发一个 `FrameSignal { id, at, heartbeat }`（变化即发；1 s 心跳；HUD 交互 `PumpControl::pause(300 ms)`；动作后 `kick()` 立即采样）。**信号不带帧**，等待方醒来后仍走 `capture()` 取帧 —— 观察池、`observation_id` 与 `apply()` 的 stale 校验零改动。
+- `Work::settle()`（视觉校验前的 160 ms settle）：有帧泵时 `kick()` → 等变化信号 → 最多再给 30 ms 绘制宽限 → 提前结束 sleep；无帧泵时仍是原来的固定 160 ms。实测同一场景 `with_sampler=48.6 ms` vs `without=182.6 ms`。
+- `WaitOn::Screen`：有帧泵时把每轮 150 ms 的固定 sleep 换成「等下一个变化信号或 150 ms」，命中阈值仍为连续 2 帧相同。截图/验证逻辑不变。
+- 配置 `[control] frame_stream = "off" | "auto"`（`FrameStream`），**默认 `off`** —— 现有 55 个测试套件行为与 0.7.17 完全一致；`auto` 由 `tests/p1_speed_suite.rs` 的 `the_frame_sampler_ends_the_settle_wait_when_the_picture_changes` 验证。文档 `docs/configuration.md` 与 `workdive.example.toml` 已补。
+
+### B 流式 `action_block` 闭合步骤预览（`src/models/brain/stream_json.rs`、`chat.rs`、`bounded.rs`）
+- 新增 `stream_json::closed_steps(args)`：对仍在增长的参数字符串做增量扫描，找出 `{"steps":[…]}` 中**括号深度已回到起始层**的元素（转义字符串、嵌套对象、尾随空白均正确），任何不完整/畸形输入返回空。单测覆盖截断、字符串内含 `}`、元素间空白、非 steps 对象。
+- `chat::Reply` 记录 `reported_steps`（每 call 已报告的步数）；`Codec::take_closed_steps` 流循环里每步闭合即回调 `ctx.note_query_preview`（仅 click/move/scroll 的 query 目标，经完整 `tools::checked` 校验），早于整块到齐 —— 对应 0.6.0「行级派发」的预热侧。
+- `bounded.rs` 新增 `preview_call_update` / `preview_step_update`：把已闭合的完整调用/步骤校验成 `Update`，经新增 `Ctx::note_update_preview` 交给 owner（见下）；`QueryPreview::with_update` 承载查询 + 更新两个回调。
+- `ResponsesCodec` 补齐 `take_previews`（流式 `function_call_arguments` 闭合即报），此前该适配器没有任何 preview。测试：`models_brain_suite::a_streamed_action_block_previews_each_step_as_it_closes`（12 字节分片，只命中 click 的 `Save` 一次）、`issue19_responses_suite::a_streamed_responses_call_previews_its_query_before_the_stream_completes`。
+- 未做：`stream_actions` 开关与 fast 块 step 闭合即执行（需 `BlockRun::append_step` 与 Owner 块调度改造，留 I3 评估）。
+
+### C-1 / D-2 风险判定预取缓存（`src/control/verdict_cache.rs`、`owner.rs`、`admission.rs`）
+- 新增 `VerdictCache`：key = `(observation_id, action_digest)`，`digest` 为规范化 `Update` 的 JSON 哈希；`reserve` 占位、`VerdictHandle::complete` 填答案、`take_allow` 只取 **`Allow`**（`Review`/超时/过期一律丢弃并走 decider）；8 s TTL、最多 32 条、`clear()` 在新观察到达 / 会话中断时调用。
+- Owner `context()` 的预览回调接入 `risk_preview_hook`：流式预览到可预取的动作（`Key` / `Move` / `Scroll` / query 目标 `Click` / `SemanticAction` —— 点按与文本因依赖新鲜帧/可编辑焦点**不预取**）且 `Standard + review_policy=standard` 时，spawn 一次 `risk_escalation_with_focus(ctx, input, None)` 填入缓存。`admission.decide` 在 decider 之前查 `work.verdicts.take_allow(...)`，命中则 `decider_calls_saved += 1` 并直接 Allow；`floor`、策略列表、焦点证据全部在查缓存之前、不受影响。
+- 客户端自带帧的 `Work`（`client_observation` 存在）不持有缓存，避免用 owner 帧的预取回答客户端观察。
+- 单测 `verdict_cache::tests::only_an_allow_answer_is_reused_and_a_review_is_dropped`；`p1_speed_suite` 等既有套件全绿。
+
+### 版本与验证
+- 0.7.17 → 0.7.18（`Cargo.toml`/`Cargo.lock`/`Info.plist`/Android `versionName` + UA/七份 README/`SKILL.md`/`site/index.html`）。
+- 全量 `cargo test` 通过（358 lib + 各集成套件，两个新测试在内）；`cargo fmt` 干净；`frame_stream` 默认 `off`，默认行为与 0.7.17 一致。
+
 ## v0.7.17 — 2026-12-31
 
 五项提速方案（`artifacts/speedup-plan-freefall-060-2026-12-31.md`）**I1 迭代**：风险帧复用、本地决策否定语境、即时命令收尾（`open <App>` / `switch to <App>` / `search <site> for`）与配置文档。不动单写者 Owner 与物理确认两条地基，全部可开关回退。

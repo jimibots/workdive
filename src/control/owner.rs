@@ -24,6 +24,7 @@ pub(super) mod session;
 use feedback::ActionFeedback;
 use session::Step;
 pub(super) mod review;
+use crate::control::verdict_cache::VerdictCache;
 use review::Pending;
 
 const MAX_AUDIO_CHUNKS: usize = 512;
@@ -184,6 +185,34 @@ pub(super) struct Owner {
     /// Editable-focus evidence the current block's first text step read from
     /// the screen; later steps of a fast block reuse it instead of capturing.
     block_focus: Option<bool>,
+    /// Background frame sampler (screen-change signal only). Started on
+    /// entering Running when `frame_stream` is on and dropped on leaving.
+    pump: Option<pump::FramePump>,
+    /// The view `Work` reads to wait on that sampler.
+    pump_view: pump::PumpView,
+    /// Risk questions started from streamed previews, keyed by observation
+    /// id + action digest. Admission reuses an `Allow` answer for the exact
+    /// same question on the same frame.
+    verdicts: VerdictCache,
+}
+
+/// Whether a streamed action can be risk-prefetched. Only actions whose
+/// risk question depends on the action alone qualify: a point click reads the
+/// freshly captured frame and text entry reads the editable focus, so both
+/// always run the normal admission path.
+fn prefetchable(update: &Update) -> bool {
+    matches!(
+        update,
+        Update::Ready(
+            Action::Key { .. }
+                | Action::Move { .. }
+                | Action::Scroll { .. }
+                | Action::Click {
+                    target: Target::Query(_),
+                    ..
+                }
+        ) | Update::SemanticAction { .. }
+    )
 }
 
 impl Owner {
@@ -281,6 +310,9 @@ impl Owner {
             pending_recall: None,
             physical_seq: 0,
             block_focus: None,
+            pump: None,
+            pump_view: pump::PumpView::default(),
+            verdicts: VerdictCache::default(),
         };
         // A bound session meter checks each route at dispatch, including its FreeLocal exemption.
         owner.budget = owner.make_budget();
@@ -362,6 +394,7 @@ impl Owner {
                 let _ = self.events.send(SessionEvent::State(state));
                 self.refresh_local_panel();
             }
+            self.sync_pump();
             let deadline = match &self.pending {
                 // Preparation has its own cancellable work deadline. Neither the
                 // turn timer nor the review timer runs while the card is drawing.
@@ -479,6 +512,9 @@ impl Owner {
                             self.capture_request = work.capture_request;
                             self.status.observation_id = self.last.as_ref().map(|o| o.observation_id);
                             self.client_observation = None;
+                            // A new frame makes every earlier risk question
+                            // unreachable: drop those prefetches now.
+                            self.verdicts.clear();
                         }
                         match (work.marker, completion) {
                             (Some(marker), Completion::Submitted(reply, None, None, _, Ok(receipt))) => {
@@ -748,6 +784,9 @@ impl Owner {
         event: OverlayEvent,
         inputs: &mut BoxStream<'static, Result<InputEvent, DesktopError>>,
     ) {
+        // The HUD's own animation must not read as a screen change: pause the
+        // background sampler for a moment on any HUD interaction.
+        self.pump_view.hud_pause();
         match event {
             // The trailing HUD button is a toggle: Pause while active, Play
             // while paused. Pausing cancels the turn and stops listening.
@@ -918,6 +957,32 @@ impl Owner {
                 let _ = self.interrupt(Paused).await;
             }
             Editing | Reviewing | Terminated => {}
+        }
+    }
+
+    /// Keep the background sampler alive exactly while a session is active:
+    /// `Running` with `frame_stream = "auto"` runs it; every other state (and
+    /// `off`) drops it, so no capture happens while idle, paused, editing or
+    /// showing a review card.
+    fn sync_pump(&mut self) {
+        let want = self.config.frame_stream
+            && self.status.state == Running
+            && self.desktop.capabilities().capture;
+        match (want, self.pump.is_some()) {
+            (true, false) => {
+                let pump = pump::FramePump::start(
+                    self.desktop.clone(),
+                    self.capture_request.clone(),
+                    self.token.child_token(),
+                    &self.pump_view,
+                );
+                self.pump = Some(pump);
+            }
+            (false, true) => {
+                // Dropping the handle cancels the task and clears the view.
+                self.pump = None;
+            }
+            _ => {}
         }
     }
 
@@ -1314,13 +1379,17 @@ impl Owner {
         // next-locate slot before the accepted batch arrives. Advisory only:
         // it never submits an action and only fills an empty slot.
         let next_locate = self.next_locate.clone();
-        let preview = crate::models::QueryPreview::new(move |query: &str| {
+        let query = move |query: &str| {
             if let Ok(mut slot) = next_locate.lock()
                 && slot.is_none()
             {
                 *slot = Some(Target::Query(query.to_owned()));
             }
-        });
+        };
+        // A complete streamed action can also start its risk question early
+        // (on this observation, for this exact action): admission reuses the
+        // answer when the accepted batch reaches the identical question.
+        let preview = crate::models::QueryPreview::with_update(query, self.risk_preview_hook());
         Ctx {
             budget: self.budget.clone(),
             memory: self.config.memory.clone(),
@@ -1331,6 +1400,58 @@ impl Owner {
             deadline: Instant::now() + self.config.model_timeout,
             cancellation_token,
             query_preview: Some(preview),
+        }
+    }
+
+    /// The sink a streamed action preview calls to start its risk question
+    /// early. It runs on the model task: it only reserves the slot and spawns
+    /// a decider call, never submits or mutates session state.
+    fn risk_preview_hook(&self) -> impl Fn(&Update) + Send + Sync + 'static {
+        // Prefetch can only stand in for a decider call whose inputs are the
+        // action alone: no focus evidence, no frame. `Action::Text` reads the
+        // editable focus and a point click reads the freshly captured frame,
+        // so those always run the normal path.
+
+        let verdicts = self.verdicts.clone();
+        let decider = self.models.decider.clone();
+        let observation_id = self.status.observation_id;
+        let risk_enabled = self.config.execution_mode == ExecutionMode::Standard
+            && self.config.review_policy == crate::config::ReviewPolicy::Standard;
+        move |update: &Update| {
+            let Some(observation_id) = observation_id else {
+                return;
+            };
+            if !risk_enabled || !prefetchable(update) {
+                return;
+            }
+            let key = crate::control::verdict_cache::VerdictKey {
+                observation_id,
+                action: crate::control::verdict_cache::digest(update),
+            };
+            let Some(handle) = verdicts.reserve(key) else {
+                return;
+            };
+            let decider = decider.clone();
+            let input = crate::models::RiskInput {
+                update: update.clone(),
+                frame: None,
+            };
+            let ctx = Ctx {
+                budget: None,
+                memory: crate::config::MemoryConfig::default(),
+                execution_mode: ExecutionMode::Standard,
+                command_origin: None,
+                session_id: String::new(),
+                generation_id: 0,
+                deadline: Instant::now() + Duration::from_millis(2500),
+                cancellation_token: CancellationToken::new(),
+                query_preview: None,
+            };
+            tokio::spawn(async move {
+                if let Ok(verdict) = decider.risk_escalation_with_focus(ctx, input, None).await {
+                    handle.complete(verdict);
+                }
+            });
         }
     }
 
@@ -1404,6 +1525,13 @@ impl Owner {
             last_scroll: self.last_scroll,
             browser_guard: self.instant_browser,
             risk_frame_max_age: self.config.risk_frame_max_age,
+            pump: self.pump_view.clone(),
+            // A client-supplied frame has its own observation id: a prefetch
+            // made against the owner's frame must never answer it.
+            verdicts: self
+                .client_observation
+                .is_none()
+                .then(|| self.verdicts.clone()),
         }
     }
 

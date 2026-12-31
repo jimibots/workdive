@@ -73,6 +73,13 @@ pub(super) struct Work {
     /// How old the most recent observation may be and still be reused as the
     /// risk evidence of one admission decision.
     pub risk_frame_max_age: Duration,
+    /// Screen-change signals from the owner's background sampler. Empty when
+    /// `frame_stream` is off: every wait then falls back to fixed polling.
+    pub pump: pump::PumpView,
+    /// Risk answers prefetched from the stream (see `verdict_cache`). `None`
+    /// for work that must not consult a prefetched answer (a client-supplied
+    /// frame, whose observation id is not the owner's).
+    pub verdicts: Option<crate::control::verdict_cache::VerdictCache>,
 }
 
 /// True when `after` shows no meaningful change from `before` anywhere, the
@@ -118,6 +125,11 @@ impl VerifyBudget {
 /// is captured. Sampling in the same instant as the input shows the old
 /// frame, which verification can only call uncertain.
 pub(super) const VERIFY_SETTLE: Duration = Duration::from_millis(160);
+
+/// After the sampler reports a change, how much longer to let the reacting
+/// window finish painting before the frame is sampled. Never extends past
+/// the settle window itself.
+const VERIFY_PAINT_GRACE: Duration = Duration::from_millis(30);
 
 /// How long a prefetched locate may still run after the verifier has already
 /// answered. The next step needs that locate anyway, so waiting is normally
@@ -262,11 +274,34 @@ impl Work {
 
     /// Sleep for the settle window, abortable through Stop/pause and the
     /// command deadline. Returns the error in the same shape `after` reports.
+    /// With the background sampler running, the wait ends as soon as the
+    /// picture changes (plus a short painting grace) instead of always
+    /// sleeping the full window; the sampler is kicked first so it looks at
+    /// the screen right after the action landed. Without a sampler this is
+    /// exactly the original fixed sleep.
     async fn settle(&self, receipt: Receipt, delay: Duration) -> Result<(), ResultMsg> {
+        let kicked = self.pump.kick();
+        let pump = &self.pump;
         let settled = self
             .wait(async {
-                tokio::time::sleep(delay).await;
-                Ok::<(), ModelError>(())
+                match kicked {
+                    Some(after) => {
+                        let deadline = Instant::now() + delay;
+                        if pump.wait_change(after, deadline).await.is_some() {
+                            let grace = deadline
+                                .saturating_duration_since(Instant::now())
+                                .min(VERIFY_PAINT_GRACE);
+                            if !grace.is_zero() {
+                                tokio::time::sleep(grace).await;
+                            }
+                        }
+                        Ok::<(), ModelError>(())
+                    }
+                    None => {
+                        tokio::time::sleep(delay).await;
+                        Ok(())
+                    }
+                }
             })
             .await;
         settled.map_err(|err| ResultMsg::AppliedUnverified {
@@ -599,6 +634,10 @@ impl Work {
                 crate::control::WaitOn::Screen => {
                     // Wait for two consecutive identical frames (the screen has
                     // settled), or the cap. Each poll also honours Stop/deadline.
+                    // With the sampler running, the 150 ms sleep is replaced by
+                    // "until the next signal (or 150 ms)": a settled screen
+                    // stops producing changed signals, so the heartbeat and
+                    // the cap bound the wait and a change wakes it early.
                     let mut stable = 0u8;
                     let mut previous: Option<Observation> = None;
                     let deadline = until;
@@ -623,11 +662,24 @@ impl Work {
                             stable = 0;
                         }
                         previous = Some(frame);
-                        self.wait(async {
-                            tokio::time::sleep(Duration::from_millis(150)).await;
-                            Ok::<_, ModelError>(())
-                        })
-                        .await?;
+                        match self.pump.kick() {
+                            Some(after) => {
+                                let limit = Instant::now() + Duration::from_millis(150);
+                                let wake = limit.min(deadline);
+                                self.wait(async {
+                                    let _ = self.pump.wait_change(after, wake).await;
+                                    Ok::<_, ModelError>(())
+                                })
+                                .await?;
+                            }
+                            None => {
+                                self.wait(async {
+                                    tokio::time::sleep(Duration::from_millis(150)).await;
+                                    Ok::<_, ModelError>(())
+                                })
+                                .await?;
+                            }
+                        }
                     }
                 }
                 crate::control::WaitOn::Step | crate::control::WaitOn::User => {

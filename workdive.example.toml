@@ -41,6 +41,9 @@ unknown_text_focus = "block"
 risk_frame_max_age_ms = 100
 # Local phrases matched before any model: "core", "extended" (default) or "off".
 instant_commands = "extended"
+# Background screen sampler ("auto") wakes post-action and wait-on-screen
+# waits as soon as the picture changes; "off" (default) keeps fixed polling.
+frame_stream = "off"
 
 # Effects refused before any review even in Standard execution.
 [policy]

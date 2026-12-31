@@ -17,7 +17,9 @@ mod instant;
 mod motion;
 mod native;
 mod owner;
+mod pump;
 pub mod validation;
+pub(crate) mod verdict_cache;
 mod work;
 
 pub use block::{ActionBlock, ActionBlockStep, BlockOutcome};
@@ -517,6 +519,9 @@ pub struct ControlConfig {
     pub risk_frame_max_age: Duration,
     /// Which local instant phrases are matched before the model.
     pub instant_commands: crate::config::InstantCommands,
+    /// Wake post-action and screen waits from a background frame sampler
+    /// instead of fixed 150-160 ms polling. `true` keeps the original polling.
+    pub frame_stream: bool,
     /// Denied app IDs and action classes applied before review.
     pub policy: crate::config::PolicySettings,
     /// Apps whose windows make an observation unsafe to deliver.
@@ -571,6 +576,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             unknown_text_focus: settings.unknown_text_focus,
             risk_frame_max_age: Duration::from_millis(settings.risk_frame_max_age_ms),
             instant_commands: settings.instant_commands,
+            frame_stream: settings.frame_stream == crate::config::FrameStream::Auto,
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,

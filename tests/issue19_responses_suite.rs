@@ -1196,3 +1196,50 @@ async fn responses_replaces_the_live_frame_and_retires_the_session() {
         (15, 21, 9)
     );
 }
+
+#[tokio::test]
+async fn a_streamed_responses_call_previews_its_query_before_the_stream_completes() {
+    // The Responses route previously had no `take_previews`, so a grounded
+    // click written by the model never warmed the next-locate slot mid-stream.
+    // With it, a complete JSON argument object is reported as soon as it
+    // parses, and only once.
+    use workdive::models::QueryPreview;
+    let listener = bind().await;
+    let config = profile(&listener);
+    let model = brain::build(&config, None).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, body) = responses_request(&listener).await;
+        assert!(body["stream"].as_bool().unwrap());
+        let records = [
+            call(0, "c1", "click"),
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_c1","delta":"{\"target\":"}),
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_c1","delta":"{\"query\":\"Save\"}}"}),
+            json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":"fc_c1","arguments":"{\"target\":{\"query\":\"Save\"}}"}),
+            json!({"type":"response.output_item.done","output_index":0,
+                "item":{"type":"function_call","id":"fc_c1","call_id":"c1","name":"click","arguments":"{\"target\":{\"query\":\"Save\"}}"}}),
+            json!({"type":"response.completed","response":{"output":[]}}),
+        ];
+        sse(socket, &records).await;
+    });
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = seen.clone();
+    let mut ctx = context();
+    ctx.query_preview = Some(QueryPreview::new(move |query: &str| {
+        sink.lock().unwrap().push(query.to_owned());
+    }));
+    let events: Vec<BrainEvent> = model
+        .open(ctx, prompt("click Save"))
+        .try_collect()
+        .await
+        .unwrap();
+    server.await.unwrap();
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        ["Save"],
+        "a complete arguments object must preview exactly once"
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        BrainEvent::Update { update: Update::Ready(Action::Click { target: workdive::models::Target::Query(q), .. }), .. } if q == "Save"
+    )));
+}

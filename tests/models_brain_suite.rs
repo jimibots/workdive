@@ -5735,3 +5735,71 @@ async fn each_http_codec_honors_the_profile_edge_and_its_own_response_deadline()
         tokio::time::resume();
     }
 }
+
+#[tokio::test]
+async fn a_streamed_action_block_previews_each_step_as_it_closes() {
+    use workdive::{
+        config::{AppConfig, EnvFileStore},
+        models::{QueryPreview, routing::build_models_for_app},
+    };
+    let listener = bind().await;
+    let app = AppConfig::from_toml_str(&format!(
+        "version=1\n[routing]\nbrain='compat'\n[providers.compat]\nkind='openai-compat'\nmodel='fixture'\nendpoint='http://{}/v1'\n[control]\naction_block_enabled=true\n",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let model = build_models_for_app(&app, &EnvFileStore::new(home.path().join("env")))
+        .unwrap()
+        .brain;
+    let server = tokio::spawn(async move {
+        let request = Request::read(&listener).await;
+        let args = concat!(
+            r#"{"steps":[{"click":{"target":{"query":"Save"},"button":"left","count":1}},"#,
+            r#"{"type_text":{"text":"done"}},{"press_key":{"chord":["Enter"]}}]}"#,
+        );
+        // Split the arguments into small chunks, like a real stream: the
+        // click step closes before the text and key steps arrive.
+        let deltas: Vec<Value> = args
+            .as_bytes()
+            .chunks(12)
+            .enumerate()
+            .map(|(i, chunk)| {
+                let text = std::str::from_utf8(chunk).unwrap();
+                let mut call = json!({"index":0});
+                if i == 0 {
+                    call["id"] = json!("call-1");
+                    call["type"] = json!("function");
+                    call["function"] = json!({"name":"action_block","arguments":text});
+                } else {
+                    call["function"] = json!({"arguments":text});
+                }
+                json!({"tool_calls":[call]})
+            })
+            .collect();
+        request.chat(&deltas, "tool_calls").await;
+    });
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = seen.clone();
+    let mut ctx = context();
+    ctx.query_preview = Some(QueryPreview::new(move |query: &str| {
+        sink.lock().unwrap().push(query.to_owned());
+    }));
+    let events = model
+        .open(
+            ctx,
+            stream::iter([BrainInput::Text("fill the form".into())]).boxed(),
+        )
+        .try_collect::<Vec<BrainEvent>>()
+        .await
+        .unwrap();
+    server.await.unwrap();
+    // Only the click step has a descriptive query target; the text and key
+    // steps never warm it.
+    assert_eq!(seen.lock().unwrap().as_slice(), ["Save"]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        BrainEvent::Update { update: Update::Block(block), .. }
+            if block.steps().len() == 3
+    )));
+}

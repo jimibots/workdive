@@ -528,3 +528,84 @@ async fn risk_evidence_is_captured_once_per_decision_inside_the_window() {
         "a zero window must capture the risk frame again: shared={shared} separate={separate}"
     );
 }
+
+/// With the background sampler on, a visual-verify action's settle wait ends
+/// as soon as the picture changes instead of always sleeping the full window.
+/// With it off the wait is the original fixed 160 ms.
+#[tokio::test]
+async fn the_frame_sampler_ends_the_settle_wait_when_the_picture_changes() {
+    async fn click_elapsed(frame_stream: bool) -> std::time::Duration {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let io = Arc::new(Harness {
+            capabilities: ModelCapabilities {
+                visual_verification: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut cfg = config();
+        cfg.frame_stream = frame_stream;
+        let control = start_control(
+            cfg,
+            io.clone(),
+            io.clone(),
+            None,
+            ModelBundle {
+                decider: Arc::new(NoopDecider),
+                brain: io.clone(),
+                motor: io.clone(),
+                speech: io.clone(),
+                verify: io.clone(),
+                capabilities: io.capabilities,
+            },
+        )
+        .await
+        .unwrap();
+        // Opening a turn puts the session in Running, which is when the
+        // sampler starts.
+        control.command("go".into()).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        // The screen reacts to the click 30 ms after it lands.
+        let reacted = Arc::new(AtomicBool::new(false));
+        let io_for_react = io.clone();
+        let reacted_flag = reacted.clone();
+        let reactor = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            io_for_react.pixel.store(211, Ordering::SeqCst);
+            reacted_flag.store(true, Ordering::SeqCst);
+        });
+        let status = control.status().await.unwrap();
+        let started = std::time::Instant::now();
+        let result = control
+            .submit(
+                envelope(&status),
+                Update::Ready(Action::Click {
+                    target: Target::Point(workdive::desktop::NormPoint { x: 0.5, y: 0.5 }),
+                    button: workdive::desktop::MouseButton::Left,
+                    count: 1,
+                }),
+            )
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+        reactor.await.unwrap();
+        assert!(reacted.load(Ordering::SeqCst));
+        assert!(
+            matches!(result, ResultMsg::Verified(_) | ResultMsg::Executed { .. }),
+            "{result:?}"
+        );
+        control.stop().await.unwrap();
+        elapsed
+    }
+    let with_sampler = click_elapsed(true).await;
+    let without = click_elapsed(false).await;
+    eprintln!("settle with_sampler={with_sampler:?} without={without:?}");
+    assert!(
+        without >= std::time::Duration::from_millis(160),
+        "the polling path must keep the full settle window: {without:?}"
+    );
+    assert!(
+        with_sampler + std::time::Duration::from_millis(40) < without,
+        "the sampler should end the settle wait at the change: with={with_sampler:?} without={without:?}"
+    );
+}
