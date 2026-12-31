@@ -14,7 +14,7 @@ WorkDive separates desktop automation into five independent roles under `[routin
 | --- | --- | --- |
 | `speech` | Turns voice into text or forwards realtime audio | `"disabled"` (or `"passthrough"` for realtime voice+screen models) |
 | `brain` | Reads the goal and screenshot, plans the next step | **DeepSeek official API** (`deepseek-chat`, key from `DEEPSEEK_API_KEY`) when no config exists |
-| `decide` | Fast yes/no/choice guardrails (addressability, risk checks) | `"local"` (built-in deterministic rules) |
+| `decide` | Fast yes/no/choice guardrails (addressability, risk checks) | `"local"` (built-in deterministic rules) — any other value binds that provider's model behind a local-first composite |
 | `motor` | Translates a target into pointer coordinates | `"direct"` (direct coordinates, zero CUDA) |
 | `verify` | Checks whether an action changed the expected screen/window state | `"os"` (instant OS predicate checks, zero CUDA) |
 
@@ -44,6 +44,15 @@ action_block_enabled = true
 [ui]
 locale = "en"
 hud_scale = 1.0
+```
+
+### Small decisions can use any provider (local first, model fallback)
+
+`decide = "local"` is the zero-cost default. Pointing `decide` at a provider you already configured — a cheap chat model is enough — does **not** replace the deterministic rules with a model call: the route becomes a **composite** whose local check runs first and the model is consulted only when the local answer is `Uncertain` (and, for risk advice, only for actions the local rules did not already escalate). Risk advice from the remote leg is capped at 250 ms and fails closed to a `Confirm` card. No new adapter name is needed:
+
+```toml
+[routing]
+decide = { provider = "shared", model = "deepseek-chat" }
 ```
 
 ## Explicit model IDs (no hidden stale defaults)
@@ -107,6 +116,8 @@ Under `[control]`:
 - `unknown_text_focus` (macOS text entry):
   - `"block"` (default, fail-closed): typing and printable key presses are refused when the focused field cannot be positively identified.
   - `"confirm"`: the same absence of evidence becomes a local `Confirm` review request; positive protection signals (secure input, untrusted Accessibility, a secure text field) still block outright.
+- `risk_frame_max_age_ms` (default `100`, `0` always re-captures): how old the most recent observation may be and still be reused as the risk evidence of one admission decision. Within a single decision the frame is captured at most once; policy lists, the editable-focus check and the mandatory floor always capture their own fresh frame. Set `0` to restore one capture per check.
+- `instant_commands` (default `"extended"`): which phrases are matched locally before any model call. `"core"` keeps the original scroll / zoom / press / type / clear / open-URL / browser shortcuts; `"extended"` adds `open <App>` / `switch to <App>` (launch an app by a capitalised name; lowercase words and task sentences stay with the model) and `search <site> for <query>` (fixed Google / GitHub / Wikipedia / YouTube URLs, only the query is user text); `"off"` sends every phrase to the model. Matched phrases still pass the same admission and review gate as a model action.
 
 Under `[policy]` (checked before any review; a denial never reaches a decider or the `Confirm` card):
 - `denied_apps`: array of app IDs; actions targeting them are refused. Exact match, so window titles, substrings and wildcards do not select apps. `focus_window` and `launch_app` targets are checked by their own target name, other actions by the foreground app.

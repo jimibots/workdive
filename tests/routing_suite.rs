@@ -3117,3 +3117,40 @@ async fn ambiguous_candidates_fall_back_to_the_visual_decider_only_on_a_tie() {
     );
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn a_chat_provider_bound_as_decide_resolves_to_a_local_first_composite() {
+    use workdive::{
+        config::AppConfig,
+        models::{Catalog, DecisionPlan, RoutePlan},
+    };
+    let app = AppConfig::from_toml_str(
+        r#"
+        version = 1
+        [providers.cheap]
+        kind = "deepseek-chat"
+        endpoint = "https://api.deepseek.com"
+        api_key_env = "DEEPSEEK_API_KEY"
+        [routing]
+        brain = { provider = "cheap", model = "deepseek-chat" }
+        decide = { provider = "cheap", model = "deepseek-chat" }
+        "#,
+    )
+    .unwrap();
+    let plan = RoutePlan::resolve(&app, &Catalog::builtin()).unwrap();
+    assert!(
+        matches!(
+            plan.decide,
+            DecisionPlan::Composite {
+                local_first: true,
+                ..
+            }
+        ),
+        "{:?}",
+        plan.decide
+    );
+    // The zero-cost default stays exactly local.
+    let app = AppConfig::from_toml_str("version = 1\n[routing]\ndecide = 'local'\n").unwrap();
+    let plan = RoutePlan::resolve(&app, &Catalog::builtin()).unwrap();
+    assert_eq!(plan.decide, DecisionPlan::Local);
+}

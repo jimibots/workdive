@@ -315,8 +315,115 @@ fn compare(before: &RgbaImage, after: &RgbaImage) -> Verdict {
     }
 }
 
-fn sensitive(text: &str) -> bool {
+/// Negation phrases that flip a risky word. When a negation directly precedes
+/// a sensitive term ("don't delete it", "不要删除", "no borres"), the sentence
+/// says what NOT to do and must not escalate. Only the word right after the
+/// negation is neutralised, so "send no money" keeps its risk on "send".
+const NEGATIONS: &[&str] = &[
+    "not",
+    "never",
+    "no",
+    "without",
+    "dont",
+    "don t",
+    "do not",
+    "no need to",
+    "need not",
+    "nunca",
+    "nao",
+    "não",
+    "не",
+    "别",
+    "不要",
+    "不用",
+    "不必",
+    "不需要",
+    "没有",
+    "没",
+    "勿",
+    "莫",
+];
+/// Chinese terms that never split on whitespace: "不要删除" is one token, so
+/// a glued negation is removed together with the term right after it.
+const GLUED_NEGATIONS: &[&str] = &[
+    "不要",
+    "不用",
+    "不必",
+    "不需要",
+    "没有",
+    "别",
+    "勿",
+    "莫",
+    "请勿",
+];
+const HAN_TERMS: &[&str] = &[
+    "删除", "清空", "支付", "转账", "发送", "确认", "提交", "覆盖",
+];
+
+/// Remove `negation + term` pairs inside a single token; any other words and
+/// any later destructive term in the same token are kept.
+fn strip_glued(token: &str) -> String {
+    let mut rest = token;
+    let mut out = String::new();
+    'outer: while !rest.is_empty() {
+        for negation in GLUED_NEGATIONS {
+            if let Some(after) = rest.strip_prefix(negation) {
+                if let Some(term) = HAN_TERMS.iter().find(|term| after.starts_with(**term)) {
+                    rest = &after[term.len()..];
+                } else {
+                    rest = after;
+                }
+                continue 'outer;
+            }
+        }
+        let next = rest
+            .chars()
+            .next()
+            .map(char::len_utf8)
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+    out
+}
+
+fn strip_negation(text: &str) -> String {
+    // `normalized` lowercases and collapses punctuation to single spaces.
     let text = normalized(text);
+    let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    let mut kept = Vec::with_capacity(words.len());
+    let mut index = 0;
+    while index < words.len() {
+        let word = words[index];
+        let pair = (index + 1 < words.len()).then(|| format!("{word} {}", words[index + 1]));
+        let triple = (index + 2 < words.len())
+            .then(|| format!("{word} {} {}", words[index + 1], words[index + 2]));
+        let consumed = if triple.as_deref().is_some_and(|p| NEGATIONS.contains(&p)) {
+            3
+        } else if pair.as_deref().is_some_and(|p| NEGATIONS.contains(&p)) {
+            2
+        } else if NEGATIONS.contains(&word) {
+            1
+        } else {
+            0
+        };
+        if consumed > 0 {
+            // Drop the negation and the word it negates together: "don't
+            // delete" becomes "", not "delete".
+            index += consumed + 1;
+            continue;
+        }
+        let token = strip_glued(word);
+        if !token.is_empty() {
+            kept.push(token);
+        }
+        index += 1;
+    }
+    kept.join(" ")
+}
+
+fn sensitive(text: &str) -> bool {
+    let text = strip_negation(text);
     let terms = [
         "delete",
         "del",
@@ -402,5 +509,39 @@ fn risky(input: &RiskInput) -> bool {
             _ => true,
         },
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod negation_tests {
+    use super::*;
+
+    #[test]
+    fn negated_terms_stay_allowed_and_positive_terms_still_escalate() {
+        // Negation directly before a risky word: not risky.
+        for allowed in [
+            "hello",
+            "don't delete it",
+            "do not remove this",
+            "never send it",
+            "不要删除这个文件",
+            "别清空",
+            "请勿覆盖",
+            "no need to submit",
+            "não apague",
+        ] {
+            assert!(!sensitive(allowed), "{allowed:?}");
+        }
+        // Risk elsewhere in the sentence keeps its verdict.
+        for risky in [
+            "delete it",
+            "send no money",
+            "don't type delete",
+            "不要点删除",
+            "清理后删除",
+            "don't delete and send it",
+        ] {
+            assert!(sensitive(risky), "{risky:?}");
+        }
     }
 }

@@ -7697,8 +7697,10 @@ async fn paused_session_opens_the_editor_for_typing_and_returns_to_paused() {
     // Typing and submitting executes the command and resumes the session.
     io.hud.push(OverlayEvent::BeginEdit);
     until_state(&control, SessionState::Editing).await;
+    // "open the notes" is not an instant command (`the` starts an article, not
+    // an app name), so this reaches the brain as a normal instruction.
     io.hud
-        .push(OverlayEvent::SubmitCommand("open notes".into()));
+        .push(OverlayEvent::SubmitCommand("open the notes".into()));
     until_state(&control, SessionState::Running).await;
     assert_eq!(io.brains.lock().unwrap().len(), 1);
 }
@@ -8069,4 +8071,50 @@ async fn again_repeats_the_last_scroll_and_expires_after_fifteen_seconds() {
         ),
         "a little more: {applied:?}"
     );
+}
+
+#[tokio::test]
+async fn extended_instant_app_and_search_phrases_are_admitted_without_the_model() {
+    use workdive::config::{ActionClass, InstantCommands};
+    async fn case(
+        phrase: &str,
+        deny: ActionClass,
+        commands: InstantCommands,
+    ) -> (Result<(), ControlError>, usize) {
+        let io = Arc::new(Harness::default());
+        let mut cfg = config();
+        cfg.instant_commands = commands;
+        cfg.policy.denied_actions = vec![deny];
+        let control = io.start_with_config(cfg).await;
+        let outcome = control.command(phrase.into()).await;
+        let brains = io.brains.lock().unwrap().len();
+        (outcome, brains)
+    }
+    for (phrase, deny) in [
+        ("open Safari", ActionClass::LaunchApp),
+        ("switch to Google Chrome", ActionClass::LaunchApp),
+        ("search github for tokio", ActionClass::OpenUrl),
+    ] {
+        let (outcome, brains) = case(phrase, deny, InstantCommands::Extended).await;
+        let error = outcome.expect_err(phrase);
+        assert!(
+            error.to_string().contains("denied by policy"),
+            "{phrase}: {error}"
+        );
+        assert_eq!(brains, 0, "{phrase} must not reach the model");
+    }
+    // The core phrase set leaves `open <App>` to the model.
+    let (outcome, brains) =
+        case("open Safari", ActionClass::LaunchApp, InstantCommands::Core).await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(brains, 1);
+    // `off` also leaves plain scroll to the model.
+    let (outcome, brains) = case(
+        "scroll down 3",
+        ActionClass::LaunchApp,
+        InstantCommands::Off,
+    )
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(brains, 1);
 }

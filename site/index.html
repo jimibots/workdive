@@ -45,10 +45,10 @@
         "name": "WorkDive",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows",
-        "softwareVersion": "0.7.16",
+        "softwareVersion": "0.7.17",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://gitee.com/jimibot/workdive",
-        "downloadUrl": "https://gitee.com/jimibot/workdive/releases/tag/v0.7.16",
+        "downloadUrl": "https://gitee.com/jimibot/workdive/releases/tag/v0.7.17",
         "description": "Single ~10–14 MB Rust binary for real-time voice and screen desktop control with any model, click-through screen annotations, cursor takeover pause, and stdio MCP integration.",
         "offers": {
           "@type": "Offer",
@@ -80,7 +80,7 @@
             "name": "Does WorkDive require a ChatGPT Pro subscription or specific OS?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. While OpenAI Skydive requires the macOS or Windows ChatGPT desktop app (no Linux) and a ChatGPT Pro ($100–$500/mo) or Business Premium ($125/mo) plan (with a 1 hr/week promo for eligible Plus and Business Standard users through Jan 2, 2027), WorkDive ships standalone v0.7.16 builds for Linux (X11 and Wayland), Windows, and macOS using $0 local inference or your own API keys."
+              "text": "No. While OpenAI Skydive requires the macOS or Windows ChatGPT desktop app (no Linux) and a ChatGPT Pro ($100–$500/mo) or Business Premium ($125/mo) plan (with a 1 hr/week promo for eligible Plus and Business Standard users through Jan 2, 2027), WorkDive ships standalone v0.7.17 builds for Linux (X11 and Wayland), Windows, and macOS using $0 local inference or your own API keys."
             }
           },
           {
@@ -192,7 +192,7 @@
           <img id="inline-preview-gif" src="assets/workdive-demo.gif" alt="WorkDive live X11 capture driving Google Chrome and Excalidraw with click-through HUD exclusion, Confirm gate, and instant stop" width="1280" height="720">
         </div>
         <div class="beat-actions">
-          <button class="btn-action btn-vermilion" type="button" data-open-install="windows">Download v0.7.16</button>
+          <button class="btn-action btn-vermilion" type="button" data-open-install="windows">Download v0.7.17</button>
           <a class="btn-action btn-outline-light" href="notes/v0-4-architecture/">Read v0.4.0 Notes</a>
         </div>
       </article>
@@ -251,7 +251,7 @@
             <pre id="cmd-win">irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex</pre>
             <button class="copy-chip" type="button" data-copy-target="cmd-win">Copy</button>
           </div>
-          <p class="panel-note">Direct archive: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/workdive-x86_64-pc-windows-msvc.zip">workdive-x86_64-pc-windows-msvc.zip</a> and <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/SHA256SUMS">SHA256SUMS</a>. Binaries are unsigned at this stage: click More info then Run anyway if SmartScreen prompts.</p>
+          <p class="panel-note">Direct archive: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/workdive-x86_64-pc-windows-msvc.zip">workdive-x86_64-pc-windows-msvc.zip</a> and <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/SHA256SUMS">SHA256SUMS</a>. Binaries are unsigned at this stage: click More info then Run anyway if SmartScreen prompts.</p>
         </div>
 
         <div class="os-panel" data-os-panel="macos" hidden>
@@ -259,7 +259,7 @@
             <pre id="cmd-mac">curl -fsSL https://gitee.com/jimibot/workdive/raw/main/scripts/install.sh | sh</pre>
             <button class="copy-chip" type="button" data-copy-target="cmd-mac">Copy</button>
           </div>
-          <p class="panel-note">Direct downloads: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/workdive-aarch64-apple-darwin.tar.gz">Apple Silicon</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/workdive-x86_64-apple-darwin.tar.gz">Intel x86_64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/SHA256SUMS">SHA256SUMS</a>. Clear quarantine with <code>xattr -d com.apple.quarantine</code> and review the <a href="https://gitee.com/jimibot/workdive/blob/main/docs/macos.md">macOS permissions guide</a>.</p>
+          <p class="panel-note">Direct downloads: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/workdive-aarch64-apple-darwin.tar.gz">Apple Silicon</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/workdive-x86_64-apple-darwin.tar.gz">Intel x86_64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/SHA256SUMS">SHA256SUMS</a>. Clear quarantine with <code>xattr -d com.apple.quarantine</code> and review the <a href="https://gitee.com/jimibot/workdive/blob/main/docs/macos.md">macOS permissions guide</a>.</p>
         </div>
 
         <div class="os-panel" data-os-panel="linux" hidden>
@@ -267,7 +267,7 @@
             <pre id="cmd-lin">curl -fsSL https://gitee.com/jimibot/workdive/raw/main/scripts/install.sh | sh</pre>
             <button class="copy-chip" type="button" data-copy-target="cmd-lin">Copy</button>
           </div>
-          <p class="panel-note">Direct downloads: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/workdive-x86_64-unknown-linux-gnu.tar.gz">Linux x86_64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/workdive-aarch64-unknown-linux-gnu.tar.gz">Linux ARM64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.16/SHA256SUMS">SHA256SUMS</a>. Release archives include --features wayland; see the <a href="https://gitee.com/jimibot/workdive/blob/main/docs/wayland.md">Wayland guide</a>.</p>
+          <p class="panel-note">Direct downloads: <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/workdive-x86_64-unknown-linux-gnu.tar.gz">Linux x86_64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/workdive-aarch64-unknown-linux-gnu.tar.gz">Linux ARM64</a>, <a href="https://gitee.com/jimibot/workdive/releases/download/v0.7.17/SHA256SUMS">SHA256SUMS</a>. Release archives include --features wayland; see the <a href="https://gitee.com/jimibot/workdive/blob/main/docs/wayland.md">Wayland guide</a>.</p>
         </div>
 
         <div class="os-panel" data-os-panel="mcp" hidden>

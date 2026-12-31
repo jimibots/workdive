@@ -423,6 +423,22 @@ pub struct ControlSettings {
     /// keeps the configured `pacing` for every step. A continuous multi-step
     /// task can use `standard` or `fast` after its first, cautious click.
     pub burst_pacing: Option<ActionPacing>,
+    /// How long a frame already in hand may be reused as the risk evidence of
+    /// one admission decision. `0` re-captures for every risk check.
+    pub risk_frame_max_age_ms: u64,
+    /// Phrases matched locally before any model is called. `core` keeps the
+    /// original scroll/zoom/press/type/browser set, `extended` adds opening an
+    /// app by name and site searches, `off` sends every phrase to the model.
+    pub instant_commands: InstantCommands,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstantCommands {
+    Core,
+    #[default]
+    Extended,
+    Off,
 }
 
 impl Default for ControlSettings {
@@ -450,6 +466,8 @@ impl Default for ControlSettings {
             review_policy: ReviewPolicy::default(),
             unknown_text_focus: UnknownTextFocus::default(),
             burst_pacing: None,
+            risk_frame_max_age_ms: 100,
+            instant_commands: InstantCommands::default(),
         }
     }
 }

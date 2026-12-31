@@ -512,6 +512,11 @@ pub struct ControlConfig {
     pub review_policy: crate::config::ReviewPolicy,
     /// Text entry when macOS cannot positively identify the focused field.
     pub unknown_text_focus: crate::config::UnknownTextFocus,
+    /// How old the most recent observation may be and still serve as the
+    /// risk evidence of one admission decision; 0 always captures fresh.
+    pub risk_frame_max_age: Duration,
+    /// Which local instant phrases are matched before the model.
+    pub instant_commands: crate::config::InstantCommands,
     /// Denied app IDs and action classes applied before review.
     pub policy: crate::config::PolicySettings,
     /// Apps whose windows make an observation unsafe to deliver.
@@ -564,6 +569,8 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             verify_before_click: settings.verify_before_click,
             review_policy: settings.review_policy,
             unknown_text_focus: settings.unknown_text_focus,
+            risk_frame_max_age: Duration::from_millis(settings.risk_frame_max_age_ms),
+            instant_commands: settings.instant_commands,
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,

@@ -710,11 +710,12 @@ impl Owner {
         {
             (Some(Update::Ready(Action::Text(literal.into()))), false)
         } else if self.desktop.capabilities().capture {
-            match instant::parse_with(
+            match instant::parse_commands(
                 &text,
                 self.last.as_ref().and_then(|o| o.active_window.as_ref()),
                 self.last_scroll,
                 std::time::Instant::now(),
+                self.config.instant_commands,
             ) {
                 Some(parsed) => (Some(parsed.update), parsed.browser),
                 None => (None, false),
@@ -1679,11 +1680,12 @@ impl Owner {
                 if self.status.state == Running
                     || self.job.is_some()
                     || (self.desktop.capabilities().capture
-                        && instant::parse_with(
+                        && instant::parse_commands(
                             &text,
                             window,
                             self.last_scroll,
                             std::time::Instant::now(),
+                            self.config.instant_commands,
                         )
                         .is_some())
                 {

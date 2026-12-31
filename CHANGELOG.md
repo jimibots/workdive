@@ -6,6 +6,37 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.17 — 2026-12-31
+
+五项提速方案（`artifacts/speedup-plan-freefall-060-2026-12-31.md`）**I1 迭代**：风险帧复用、本地决策否定语境、即时命令收尾（`open <App>` / `switch to <App>` / `search <site> for`）与配置文档。不动单写者 Owner 与物理确认两条地基，全部可开关回退。
+
+### D-1 风险判定复用同一帧（`src/control/owner/admission.rs`、`src/control/work.rs`）
+- `risk_capture` 改为「一次准入判定内证据共享」：`SafetyAdmission::decide` 用一个 `evidence` 槽，首次检查抓帧后，后续检查（`deny_by_policy` 读前台应用 → 可编辑焦点 → 点按视觉上下文 → decider 风险建议）在 `risk_frame_max_age_ms`（默认 100 ms）内**复用该帧**，不再重复抓屏。
+- 复用只发生在**同一次判定内部**，且永远不取 `work.last`：策略列表、可编辑焦点与强制下限仍各自抓新帧，decider 仍只看到本次判定实际抓到的画面（`safety_v04_suite` 的像素断言原样通过）。
+- `risk_frame_max_age_ms = 0` 退回「每次检查重新抓帧」（v0.7.16 行为）。`[control] risk_frame_max_age_ms`（默认 100）经 `ControlConfig.risk_frame_max_age` 下发到 `Work`。
+- `tests/p1_speed_suite.rs` 新增 `risk_evidence_is_captured_once_per_decision_inside_the_window`：同一判定内有策略列表 + 点按视觉上下文两次检查，窗口 5000 ms 时抓屏比窗口 0 ms 少一次。
+
+### C-3 本地 decider 否定语境（`src/models/decider/local.rs`）
+- `sensitive()` 先过 `strip_negation`：否定词（`not / never / no / without / don't / do not / no need to / 别 / 不要 / 不用 / 不必 / 不需要 / 没有 / 勿 / 莫 / não` 等）后紧跟的敏感词不再升级为 Review——「don't delete it」「不要删除这个文件」「请勿覆盖」直接 Allow；否定只中和紧随其后的那个词，所以「send no money」「不要点删除」「don't delete and send it」仍会 Review。
+- 中文粘连词（`不要删除`）由 `strip_glued` 按「否定前缀 + 词表词」成对剥离，避免把整句误吞。
+- 单测 `negation_tests`：9 条 Allow 表 + 6 条 Review 表。
+
+### E-2 即时命令收尾（`src/control/instant.rs`）
+- 统一入口改为 `parse_commands(text, window, last_scroll, now, commands)`，按 `[control] instant_commands` 选词集：`extended`（默认，v0.7.17 集合）／`core`（v0.7.16 集合）／`off`（全部交给模型）。`parse_with` 保留为 `extended` 的测试入口。
+- **`open <App>`**、**`switch to <App>`** → `SemanticAction{launch_app}`，与模型发起的同一路径（`work.rs` → `native::launch`），仍过 `admit()` 与 `[policy]`；应用名需以大写字母或非拉丁字符开头、≤40 字符、≤3 个词、不含路径/链接/冠词/模式词（`open notes`、`open the window`、`switch to dark`、`open notes.txt` 全部回退模型）。
+- **`search <site> for <query>`**（`google` / `github` / `wikipedia` / `youtube`）→ 固定 origin+path 的 `open_url`，只有 query 是用户文本（`form_urlencoded` 编码）；query 含后续动作词（`then` / `and open` …）回退模型。
+- 解析无窗口时也无需抓屏；新命令解析后走同一 `submit → admit → execute` 准入链。
+- 单测新增 `open_and_switch_to_an_app_name_launch_it_while_tasks_stay_with_the_model`、`instant_command_modes_gate_extended_phrases`；`tests/control_suite.rs` 新增 `extended_instant_app_and_search_phrases_are_admitted_without_the_model`（用 `[policy] denied_actions` 证明命中即时命令且**不进模型**）。
+- 测试调整：`paused_session_opens_the_editor_for_typing_and_returns_to_paused` 的样本句改为 `open the notes`（原 `open notes` 现在是合法应用名，会被本地启动而不再到模型）。
+
+### C-4 文档（`docs/configuration.md`、`workdive.example.toml`）
+- 写明 `decide` 可直接绑定任意已配置的对话提供方（不需要新适配器名）：路由自动成为 **local 先判、模型仅在本地 `Uncertain` 时兜底** 的 composite，远程风险建议 250 ms 上限且失败收敛到 Confirm。
+- 新增 `risk_frame_max_age_ms` 与 `instant_commands` 的说明与示例值；`tests/routing_suite.rs` 新增 `a_chat_provider_bound_as_decide_resolves_to_a_local_first_composite`。
+
+### 版本
+- 0.7.16 → 0.7.17（`Cargo.toml`/`Cargo.lock`/`Info.plist`/Android `versionName` 与 UA/七份 README/`SKILL.md`/`site/index.html`）。
+- 全量 `cargo test` 通过；`cargo fmt` 干净；未新增 clippy 警告。
+
 ## v0.7.16 — 2026-12-31
 
 扩展本地「即时命令」：常见的高频短句在送给模型之前就被识别并直接生成动作，**不走模型**（仍过准入、安全门控与审查）。参考 Freefall 的 `instant` 文法，把原来约 10 条的覆盖面扩到 20+ 条，并统一入口、补上「重复上次滚动」。

@@ -70,6 +70,9 @@ pub(super) struct Work {
     /// True when this instant command is a browser shortcut: the chord is only
     /// sent if the live foreground window is still a browser.
     pub browser_guard: bool,
+    /// How old the most recent observation may be and still be reused as the
+    /// risk evidence of one admission decision.
+    pub risk_frame_max_age: Duration,
 }
 
 /// True when `after` shows no meaningful change from `before` anywhere, the

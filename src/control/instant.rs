@@ -47,10 +47,31 @@ impl Parsed {
 
 /// Browser-only shortcuts checked against a freshly captured foreground
 /// window: the model-prompt fallback re-checks after its capture.
-pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> Option<Update> {
-    parse_with(text, active_window, None, Instant::now())
+pub(super) fn parse_browser(
+    text: &str,
+    active_window: Option<&WindowInfo>,
+    commands: crate::config::InstantCommands,
+) -> Option<Update> {
+    parse_commands(text, active_window, None, Instant::now(), commands)
         .filter(|parsed| parsed.browser)
         .map(|parsed| parsed.update)
+}
+
+/// The default (extended) instant command set, for the unit tests.
+#[cfg(test)]
+pub(super) fn parse_with(
+    text: &str,
+    window: Option<&WindowInfo>,
+    last_scroll: Option<LastScroll>,
+    now: Instant,
+) -> Option<Parsed> {
+    parse_commands(
+        text,
+        window,
+        last_scroll,
+        now,
+        crate::config::InstantCommands::Extended,
+    )
 }
 
 /// The unified entry point: `text`, the already-known window (from the last
@@ -58,13 +79,22 @@ pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> O
 ///
 /// `window` is the foreground app window or any window title. Browser-only
 /// shortcuts match only when it is a known browser; with `None` they do not
-/// match and the phrase goes to the model.
-pub(super) fn parse_with(
+/// match and the phrase goes to the model. `commands` selects the phrase set:
+/// `off` bypasses the matcher entirely, `core` keeps the original
+/// scroll/zoom/press/type/open-URL/browser phrases, and `extended` adds
+/// `open <app>`, `switch to <app>` and `search <site> for <query>`.
+pub(super) fn parse_commands(
     text: &str,
     window: Option<&WindowInfo>,
     last_scroll: Option<LastScroll>,
     now: Instant,
+    commands: crate::config::InstantCommands,
 ) -> Option<Parsed> {
+    use crate::config::InstantCommands as Mode;
+    if commands == Mode::Off {
+        return None;
+    }
+    let extended = commands == Mode::Extended;
     // `type <text>` slices the literal from the raw input (trailing spaces are
     // part of what was said), so it runs before the sentence-level trim.
     if let Some(update) = typed_text(text.trim_start()) {
@@ -87,7 +117,22 @@ pub(super) fn parse_with(
     let phrase = phrase.trim_end_matches(['.', '!', '。', '！']);
 
     if lower.starts_with("open ") {
-        return open_target(text["open ".len()..].trim()).map(Parsed::plain);
+        let rest = text["open ".len()..].trim();
+        if let Some(update) = open_target(rest) {
+            return Some(Parsed::plain(update));
+        }
+        return extended
+            .then(|| open_app(rest, "launch_app"))
+            .flatten()
+            .map(Parsed::plain);
+    }
+    if extended {
+        if let Some(rest) = switch_target(text) {
+            return open_app(rest, "launch_app").map(Parsed::plain);
+        }
+        if let Some(update) = search_site(text) {
+            return Some(Parsed::plain(update));
+        }
     }
     if let Some(update) = browser_shortcut(phrase, window) {
         return Some(Parsed {
@@ -355,6 +400,179 @@ fn looks_like_domain(name: &str) -> bool {
     TLDS.contains(&tld.to_ascii_lowercase().as_str())
 }
 
+/// `open <app name>` and `switch to <app name>`: the name goes to the same
+/// native launcher a model `launch_app` uses. Anything that reads like a
+/// task, a path or a link returns None and stays with the model.
+fn open_app(rest: &str, intent: &str) -> Option<Update> {
+    let target = rest.trim().trim_end_matches(['.', '!', '。', '！']);
+    open_app_name(target).map(|name| Update::SemanticAction {
+        intent: intent.into(),
+        target: name,
+        expected_effect: "Open app".into(),
+    })
+}
+
+/// `switch to <app>`: a browser tab phrase stays with the model, and the app
+/// name follows the same conservative rule as `open <app>`.
+fn switch_target(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("switch to ") {
+        Some(text["switch to ".len()..].trim())
+    } else if lower.starts_with("switch ") {
+        let rest = text["switch ".len()..].trim();
+        rest.get(..3)
+            .filter(|head| head.eq_ignore_ascii_case("to "))
+            .map(|_| rest[3..].trim())
+    } else {
+        None
+    }
+}
+
+/// Upper bound for an app name in `open <app>`.
+const MAX_APP_CHARS: usize = 40;
+
+/// Words that name a thing or a mode rather than an application: the model
+/// decides what "open the window" or "switch to dark" means.
+const NOT_AN_APP: &[&str] = &[
+    "tab",
+    "tabs",
+    "window",
+    "windows",
+    "mode",
+    "theme",
+    "view",
+    "account",
+    "profile",
+    "desktop",
+    "space",
+    "screen",
+    "page",
+    "list",
+    "grid",
+    "it",
+    "this",
+    "that",
+    "them",
+    "him",
+    "her",
+    "here",
+    "there",
+    "new",
+    "a",
+    "an",
+    "the",
+    "my",
+    "some",
+    "to",
+    "for",
+    "with",
+    "and",
+    "then",
+    "on",
+    "off",
+    "dark",
+    "light",
+    "full",
+    "split",
+    "private",
+    "incognito",
+    "background",
+    "language",
+    "keyboard",
+    "layout",
+    "settings",
+];
+
+/// A spoken app name: short, no path, link or file punctuation, no article or
+/// mode word, and written as a name (it starts with a capital letter or a
+/// non-Latin character). A lowercase word such as "open notes" or "open
+/// inbox" is far more often the start of a task ("open notes app and type…")
+/// than an app named exactly that, so it stays with the model; a real app name
+/// still reaches the same launcher, just with one planner round-trip. The
+/// native launcher has the final say on whether such an application exists.
+fn open_app_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    // An explicit bundle suffix is fine ("Safari.app"); any other dot or a
+    // slash reads as a file path or a link and stays with the model.
+    let name = match name
+        .strip_suffix(".app")
+        .or_else(|| name.strip_suffix(".APP"))
+    {
+        Some(base) => base,
+        None if name.contains(['.', '/', '\\', ':']) => return None,
+        None => name,
+    };
+    if name.is_empty()
+        || name.chars().count() > MAX_APP_CHARS
+        || name.starts_with('-')
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    if !name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_uppercase() || !c.is_ascii())
+    {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    if words.len() > 3 || words.iter().any(|word| NOT_AN_APP.contains(word)) {
+        return None;
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '+' | '\'' | '&' | '~'))
+    {
+        return None;
+    }
+    // Keep the spoken spelling: the launcher resolves localized names.
+    Some(name.to_owned())
+}
+
+/// `search <site> for <query>`: only the query is user text; the origin and
+/// path are fixed. A query that reads like a follow-up request stays with the
+/// model so a compound instruction is never split.
+fn search_site(text: &str) -> Option<Update> {
+    let lower = text.to_ascii_lowercase();
+    let rest = lower.strip_prefix("search ")?;
+    let (site, query_lower) = rest.split_once(" for ")?;
+    // `to_ascii_lowercase` never changes the byte length, so the query's
+    // length locates the same slice in the original spelling.
+    let query = text[text.len() - query_lower.len()..].trim();
+    let prefix = match site.trim() {
+        "youtube" => "https://www.youtube.com/results?search_query=",
+        "google" => "https://www.google.com/search?q=",
+        "github" => "https://github.com/search?q=",
+        "wikipedia" => "https://en.wikipedia.org/wiki/Special:Search?search=",
+        _ => return None,
+    };
+    if query.is_empty() || query.chars().count() > 120 || query.chars().any(char::is_control) {
+        return None;
+    }
+    let query_lower = query.to_ascii_lowercase();
+    if [
+        " then ",
+        " and open ",
+        " and click ",
+        " and play ",
+        " and send ",
+        " and type ",
+    ]
+    .iter()
+    .any(|tail| query_lower.contains(tail))
+    {
+        return None;
+    }
+    let encoded = url::form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>();
+    Some(Update::SemanticAction {
+        intent: "open_url".into(),
+        target: format!("{prefix}{encoded}"),
+        expected_effect: "Open URL".into(),
+    })
+}
+
 /// `again` / `a little more` reuse the last scroll inside the repeat window;
 /// `another page` repeats it, or scrolls one page down with nothing recent.
 /// Everything else returns None.
@@ -572,7 +790,6 @@ mod tests {
             "scroll down 1.5 pages",
             "click here",
             "again",
-            "open terminal",
             "open the settings",
             "open a web page",
             "press the button",
@@ -703,7 +920,6 @@ mod tests {
         );
         for text in [
             "open ",
-            "open example",
             "open https://",
             "open -https://example.com",
             "open ftp://example.com/",
@@ -716,6 +932,112 @@ mod tests {
         ] {
             assert_eq!(parse(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn open_and_switch_to_an_app_name_launch_it_while_tasks_stay_with_the_model() {
+        let launch = |name: &str| {
+            Some(Update::SemanticAction {
+                intent: "launch_app".into(),
+                target: name.into(),
+                expected_effect: "Open app".into(),
+            })
+        };
+        for (text, name) in [
+            ("open Safari", "Safari"),
+            ("OPEN Notes.", "Notes"),
+            ("open Visual Studio Code", "Visual Studio Code"),
+            ("switch to Notes", "Notes"),
+            ("switch to Safari", "Safari"),
+            ("Switch  to  Google Chrome", "Google Chrome"),
+        ] {
+            assert_eq!(parse(text), launch(name), "{text}");
+        }
+        for text in [
+            "open the settings",
+            "open a web page",
+            "open notes.txt",
+            "open ~/Documents",
+            "open /Applications/Safari.app",
+            "open the window",
+            "open notes",
+            "open inbox",
+            "open new tab",
+            "open my notes",
+            "open a new tab",
+            "open Settings and turn on dark mode",
+            "switch to the next tab",
+            "switch to dark",
+            "switch to a different window",
+            "switch to",
+            "switch to it",
+            "switch to this",
+        ] {
+            assert_eq!(parse(text), None, "{text}");
+        }
+        // A quoted browser search is a follow-up task, not a local command.
+        for text in [
+            "search google for tokio runtime",
+            "search google for rust 2024",
+            "search github for tokio",
+            "search wikipedia for Alan Turing",
+            "search youtube for lofi beats",
+        ] {
+            assert_eq!(
+                parse(text),
+                Some(Update::SemanticAction {
+                    intent: "open_url".into(),
+                    target: match text.split_once(" for ").unwrap().0 {
+                        "search google" => "https://www.google.com/search?q=".to_owned(),
+                        "search github" => "https://github.com/search?q=".to_owned(),
+                        "search wikipedia" => {
+                            "https://en.wikipedia.org/wiki/Special:Search?search=".to_owned()
+                        }
+                        _ => "https://www.youtube.com/results?search_query=".to_owned(),
+                    } + &url::form_urlencoded::byte_serialize(
+                        text.split_once(" for ").unwrap().1.as_bytes(),
+                    )
+                    .collect::<String>(),
+                    expected_effect: "Open URL".into(),
+                }),
+                "{text}"
+            );
+        }
+        for text in [
+            "search google for",
+            "search amazon for books",
+            "search google",
+            "search google for cats then open the top result",
+            "search google for cats and open the first link",
+        ] {
+            assert_eq!(parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn instant_command_modes_gate_extended_phrases() {
+        use crate::config::InstantCommands as Mode;
+        let now = now();
+        let extended = parse_commands("open Safari", None, None, now, Mode::Extended);
+        assert!(extended.is_some());
+        // `open <app>` is an extended phrase: the core set leaves it to the
+        // model, which is how earlier releases behaved.
+        assert_eq!(
+            parse_commands("open Safari", None, None, now, Mode::Core),
+            None
+        );
+        assert_eq!(
+            parse_commands("open Safari", None, None, now, Mode::Off),
+            None
+        );
+        assert_eq!(
+            parse_commands("scroll down", None, None, now, Mode::Core).map(|p| p.update),
+            parse("scroll down")
+        );
+        assert_eq!(
+            parse_commands("scroll down", None, None, now, Mode::Off),
+            None
+        );
     }
 
     #[test]

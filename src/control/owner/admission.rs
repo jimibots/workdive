@@ -69,14 +69,32 @@ pub(super) struct SafetyAdmission {
     pub visual_context: bool,
 }
 
-// A risk check needs fresh evidence without replacing a caller's observation.
-async fn risk_capture(work: &mut Work) -> Result<super::Observation, ControlError> {
-    let request = work.capture_request.clone();
-    if work.last.is_some() {
-        work.capture_raw(request, None).await
-    } else {
-        work.capture(request).await
+// A risk check needs evidence without replacing a caller's observation.
+// `evidence` is the frame already captured for this decision; while that
+// frame is younger than `max_age` (100 ms by default) a second check of the
+// same decision reuses it instead of capturing again. `max_age` of zero
+// always captures. The frame is never taken from `work.last`: the screen may
+// have changed since the observation the action was planned on, and every
+// admission decision still judges the screen as it is now.
+async fn risk_capture(
+    work: &mut Work,
+    evidence: &mut Option<super::Observation>,
+    max_age: Duration,
+) -> Result<super::Observation, ControlError> {
+    if let Some(frame) = evidence
+        && !max_age.is_zero()
+        && frame.captured_at.elapsed() <= max_age
+    {
+        return Ok(frame.clone());
     }
+    let request = work.capture_request.clone();
+    let frame = if work.last.is_some() {
+        work.capture_raw(request, None).await?
+    } else {
+        work.capture(request).await?
+    };
+    *evidence = Some(frame.clone());
+    Ok(frame)
 }
 
 /// Apply `[policy]` lists before any review: a denied app target or effect
@@ -88,6 +106,7 @@ async fn deny_by_policy(
     policy: &crate::config::PolicySettings,
     privacy: &crate::config::PrivacySettings,
     work: &mut Work,
+    evidence: &mut Option<super::Observation>,
 ) -> Result<Option<String>, ControlError> {
     if !policy.denied_actions.is_empty() {
         for class in gate::action_classes(update) {
@@ -99,7 +118,7 @@ async fn deny_by_policy(
     if policy.denied_apps.is_empty() && privacy.excluded_apps.is_empty() {
         return Ok(None);
     }
-    let active_app = match risk_capture(work).await {
+    let active_app = match risk_capture(work, evidence, Duration::ZERO).await {
         Ok(obs) => obs
             .active_window
             .as_ref()
@@ -168,7 +187,11 @@ impl SafetyAdmission {
         // class never reaches the model's advice or the confirmation card.
         let policy = work.config_policy.clone();
         let privacy = work.config_privacy.clone();
-        if let Some(reason) = deny_by_policy(update, &policy, &privacy, work).await? {
+        // One frame per decision: every risk check below reuses this evidence.
+        let mut evidence = None;
+        let risk_age = work.risk_frame_max_age;
+        if let Some(reason) = deny_by_policy(update, &policy, &privacy, work, &mut evidence).await?
+        {
             return Ok(AdmissionDecision::Block(reason));
         }
         // `unknown_text_focus = "confirm"`: macOS could not positively identify
@@ -183,6 +206,9 @@ impl SafetyAdmission {
         } else if unknown_text_review {
             true
         } else if gate::single_backspace(update) {
+            // A mandatory-floor decision always captures its own frame: the
+            // reuse above exists for the optional risk advice, never for the
+            // floor that a decider cannot waive.
             !gate::editable(&work.capture(work.capture_request.clone()).await?)
         } else {
             gate::policy_requires_review(
@@ -207,7 +233,11 @@ impl SafetyAdmission {
                     // that evidence instead of capturing the screen again.
                     let editable = match (work.fast_follow, work.focus_editable) {
                         (true, Some(known)) => Some(known),
-                        _ => match risk_capture(work).await {
+                        // Focus evidence gates a safety decision: like the
+                        // policy lists and the floor, it never reuses an
+                        // older frame; within this decision it still reuses
+                        // the one frame already captured above.
+                        _ => match risk_capture(work, &mut evidence, Duration::ZERO).await {
                             Ok(obs) => Some(gate::editable(&obs)),
                             Err(ControlError::Desktop(_)) => None,
                             Err(error) => return Err(error),
@@ -219,7 +249,10 @@ impl SafetyAdmission {
                 Update::Ready(Action::Click {
                     target: Target::Point(_),
                     ..
-                }) if self.visual_context => (None, Some(risk_capture(work).await?.frame)),
+                }) if self.visual_context => (
+                    None,
+                    Some(risk_capture(work, &mut evidence, risk_age).await?.frame),
+                ),
                 _ => (None, None),
             };
             // Reduced and Unattended skip optional Decider risk advice.

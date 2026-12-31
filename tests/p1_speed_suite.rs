@@ -481,3 +481,50 @@ async fn prefetch_hides_the_second_steps_locate_behind_the_first_verification() 
         "expected prefetch to shorten a two-step run: cold={cold:?} prefetched={prefetched:?}"
     );
 }
+
+/// One admission decision captures its risk evidence once: a later check in
+/// the same decision (here the policy app list followed by the point-click
+/// visual context) reuses that frame inside `risk_frame_max_age_ms`, and
+/// captures again when the window is zero.
+#[tokio::test]
+async fn risk_evidence_is_captured_once_per_decision_inside_the_window() {
+    async fn captures(age_ms: u64) -> (u64, ResultMsg) {
+        let io = Arc::new(Harness::default());
+        let mut cfg = config();
+        cfg.risk_frame_max_age = std::time::Duration::from_millis(age_ms);
+        // Any denied-app list makes the policy step read the foreground app
+        // from its own capture before the risk advice runs.
+        cfg.policy.denied_apps = vec!["SomeOtherApp".into()];
+        let control = io.start_with_config(cfg).await;
+        control.command("go".into()).await.unwrap();
+        tokio::task::yield_now().await;
+        let before = io.captures.load(std::sync::atomic::Ordering::Relaxed);
+        let result = brain_click(
+            &io,
+            &control,
+            Update::Ready(Action::Click {
+                target: Target::Point(workdive::desktop::NormPoint { x: 0.4, y: 0.6 }),
+                button: workdive::desktop::MouseButton::Left,
+                count: 1,
+            }),
+        )
+        .await;
+        let after = io.captures.load(std::sync::atomic::Ordering::Relaxed);
+        (after - before, result)
+    }
+    let (shared, first) = captures(5_000).await;
+    let (separate, second) = captures(0).await;
+    assert!(
+        matches!(first, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{first:?}"
+    );
+    assert!(
+        matches!(second, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{second:?}"
+    );
+    assert_eq!(
+        separate,
+        shared + 1,
+        "a zero window must capture the risk frame again: shared={shared} separate={separate}"
+    );
+}

@@ -15,6 +15,10 @@ thinking = false
 [routing]
 speech = "disabled"
 brain = { provider = "shared", model = "deepseek-chat" }
+# "local" is free and deterministic. A cheap chat provider here is also fine:
+# the route becomes local-first, and the model is asked only when the local
+# rules are uncertain (risk advice is capped at 250 ms and fails closed).
+# decide = { provider = "shared", model = "deepseek-chat" }
 decide = "local"
 motor = "direct"
 verify = { provider = "shared", model = "deepseek-reasoner" }
@@ -32,6 +36,11 @@ review_policy = "standard"
 # macOS text entry when the focused field cannot be positively identified:
 # "block" (fail closed, default) or "confirm" (ask on the local Confirm card).
 unknown_text_focus = "block"
+# Reuse an observation this old (ms) as risk evidence within one admission
+# decision; 0 always captures again.
+risk_frame_max_age_ms = 100
+# Local phrases matched before any model: "core", "extended" (default) or "off".
+instant_commands = "extended"
 
 # Effects refused before any review even in Standard execution.
 [policy]

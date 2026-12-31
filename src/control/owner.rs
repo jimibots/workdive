@@ -1153,7 +1153,8 @@ impl Owner {
                     let active = self.last.as_ref().and_then(|o| o.active_window.as_ref());
                     if caps.capture
                         && caps.input_injection
-                        && let Some(update) = instant::parse_browser(text, active)
+                        && let Some(update) =
+                            instant::parse_browser(text, active, self.config.instant_commands)
                     {
                         self.submit_instant(update, true, reply).await;
                         return;
@@ -1402,6 +1403,7 @@ impl Owner {
             focus_editable: self.block_focus,
             last_scroll: self.last_scroll,
             browser_guard: self.instant_browser,
+            risk_frame_max_age: self.config.risk_frame_max_age,
         }
     }
 
