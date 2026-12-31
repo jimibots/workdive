@@ -438,6 +438,14 @@ pub struct ControlSettings {
     /// reuse its verdict when the final utterance repeats it. Off by default:
     /// every final still asks the decider once, as before.
     pub partial_addressability: bool,
+    /// Offer the semantic text waits (`wait_for` / `wait_gone`) to the model.
+    pub wait_text: bool,
+    /// Attach local screen-text proof predicates after typing and key actions.
+    pub local_proof: bool,
+    /// Skip the post-action capture on busy-screen noise (input actions never skip).
+    pub busy_skip: bool,
+    /// Do not re-upload an unchanged frame in the same chat epoch.
+    pub frame_dedup: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +497,10 @@ impl Default for ControlSettings {
             instant_commands: InstantCommands::default(),
             frame_stream: FrameStream::default(),
             partial_addressability: false,
+            wait_text: true,
+            local_proof: true,
+            busy_skip: true,
+            frame_dedup: true,
         }
     }
 }

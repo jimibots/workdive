@@ -142,9 +142,10 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         ),
         function(
             "wait",
-            "Wait for a whole number of milliseconds, or for the screen to stop changing. Set `for` to wait on something: `screen` (a stable frame), `step` (the operator finishes a step by hand), or `user` (the operator speaks or types again). With `for`, `ms` is an optional upper bound (default 8000).",
+            "Wait for a whole number of milliseconds, or for the screen to stop changing. Set `for` to wait on something: `screen` (a stable frame), `step` (the operator finishes a step by hand), `user` (the operator speaks or types again), `wait_for` (the given `text` appears on screen) or `wait_gone` (the given `text` leaves the screen). With `for`, `ms` is an optional upper bound (default 8000).",
             json!({"ms":{"type":"integer","minimum":0},
-                "for":{"type":"string","enum":["screen","step","user"]},
+                "for":{"type":"string","enum":["screen","step","user","wait_for","wait_gone"]},
+                "text":{"type":"string","description":"Text to wait for or wait to disappear, used with `wait_for` / `wait_gone` (1 to 80 characters)."},
                 "max_ms":{"type":"integer","minimum":0,"maximum":3600000}}),
             &[],
         ),
@@ -918,11 +919,31 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
         "text" => Action::Text(string("text")?),
         "wait" => {
             if let Some(on) = args.get("for").and_then(Value::as_str) {
+                let condition = |args: &serde_json::Value| -> Result<String, ModelError> {
+                    let text = args
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| invalid("wait.text is required with wait_for/wait_gone"))?;
+                    if text.chars().count() > 80 || text.chars().any(char::is_control) {
+                        return Err(invalid(
+                            "wait.text must be 1 to 80 characters without control characters",
+                        ));
+                    }
+                    Ok(text.to_owned())
+                };
                 let on = match on {
                     "screen" => crate::control::WaitOn::Screen,
                     "step" => crate::control::WaitOn::Step,
                     "user" => crate::control::WaitOn::User,
-                    _ => return Err(invalid("wait.for must be screen, step or user")),
+                    "wait_for" => crate::control::WaitOn::WaitFor(condition(args)?),
+                    "wait_gone" => crate::control::WaitOn::WaitGone(condition(args)?),
+                    _ => {
+                        return Err(invalid(
+                            "wait.for must be screen, step, user, wait_for or wait_gone",
+                        ));
+                    }
                 };
                 let max_ms = args
                     .get("max_ms")
@@ -1130,6 +1151,29 @@ mod tests {
             update("wait", json!({"ms": 250})).unwrap(),
             Update::Ready(Action::Wait(Duration::from_millis(250)))
         );
+        // Semantic text waits carry the condition in `text`.
+        assert_eq!(
+            update(
+                "wait",
+                json!({"for":"wait_for","text":"保存成功","max_ms":3000})
+            )
+            .unwrap(),
+            Update::Ready(Action::WaitOn {
+                on: crate::control::WaitOn::WaitFor("保存成功".into()),
+                max_ms: 3000,
+            })
+        );
+        assert_eq!(
+            update("wait", json!({"for":"wait_gone","text":"正在保存"})).unwrap(),
+            Update::Ready(Action::WaitOn {
+                on: crate::control::WaitOn::WaitGone("正在保存".into()),
+                max_ms: 8000,
+            })
+        );
+        // A text wait without text, or with control characters, is refused.
+        assert!(update("wait", json!({"for":"wait_for"})).is_err());
+        assert!(update("wait", json!({"for":"wait_for","text":"  "})).is_err());
+        assert!(update("wait", json!({"for":"wait_gone","text":"a\nb"})).is_err());
         assert!(update("wait", json!({"for":"moon"})).is_err());
         assert!(update("wait", json!({})).is_err());
 

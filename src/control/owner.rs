@@ -1672,6 +1672,22 @@ impl Owner {
             self.respond(reply, result);
             return;
         }
+        // The semantic text waits are behind a switch: an older prompt that
+        // does not know them must not park a turn on a condition it cannot see.
+        if !self.config.wait_text
+            && let Update::Ready(Action::WaitOn {
+                on: WaitOn::WaitFor(_) | WaitOn::WaitGone(_),
+                ..
+            }) = &update
+        {
+            self.respond(
+                reply,
+                Ok(ResultMsg::Failed(
+                    "Text waits are disabled (wait_text = false)".into(),
+                )),
+            );
+            return;
+        }
         if matches!(update, Update::Block(_))
             && (!self.config.action_block_enabled
                 || self.config.execution_mode == ExecutionMode::Guide)

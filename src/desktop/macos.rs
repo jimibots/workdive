@@ -408,6 +408,39 @@ fn focused_text_editable() -> Option<bool> {
     }
 }
 
+/// The text of the system-focused control, when it is a plain text field and
+/// AX is readable. Used only for local screen-text proofs (wait_for /
+/// wait_gone and the local verify predicates); never logged or sent. A secure
+/// field, secure input, untrusted AX or a non-text role yields `None`.
+pub fn focused_text_value() -> Option<String> {
+    const AX_TIMEOUT_SECS: f32 = 0.15;
+    if unsafe { IsSecureEventInputEnabled() != 0 } || unsafe { AXIsProcessTrusted() == 0 } {
+        return None;
+    }
+    unsafe {
+        let system = AXUIElementCreateSystemWide();
+        if system.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(system, AX_TIMEOUT_SECS);
+        let system = OwnedCF(system);
+        let element = system
+            .attribute(c"AXFocusedUIElement")
+            .ok()
+            .flatten()
+            .filter(|v| CFGetTypeID(v.0) == AXUIElementGetTypeID())?;
+        AXUIElementSetMessagingTimeout(element.0, AX_TIMEOUT_SECS);
+        let role = element.string(c"AXRole").ok().flatten()?;
+        let subrole = element.string(c"AXSubrole").ok().flatten();
+        if !protected::editable_text_role(role.as_str(), subrole.as_deref()) {
+            return None;
+        }
+        // AXValue is the field text; a text field always carries one. CFString
+        // is read through the same bounded buffer as `OwnedCF::string`.
+        element.string(c"AXValue").ok().flatten()
+    }
+}
+
 fn source() -> Result<CGEventSource, DesktopError> {
     check_access()?;
     CGEventSource::new(Source::Private).map_err(event_error)

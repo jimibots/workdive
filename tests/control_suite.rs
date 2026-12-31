@@ -7888,6 +7888,142 @@ async fn wait_on_screen_returns_once_the_picture_is_stable() {
     );
 }
 
+/// A text wait ends as soon as the window title shows the wanted text, without
+/// waiting out `max_ms` or calling the model.
+#[tokio::test]
+async fn wait_for_ends_as_soon_as_the_text_appears() {
+    let io = Arc::new(Harness::default());
+    let title = Arc::new(std::sync::Mutex::new("Draft".to_string()));
+    let desktop = Arc::new(TitledDesktop {
+        inner: io.clone(),
+        title: title.clone(),
+    });
+    let control = start_control(
+        config(),
+        desktop,
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    let waiter = {
+        let control = control.clone();
+        tokio::spawn(async move {
+            submit(
+                &control,
+                Update::Ready(Action::WaitOn {
+                    on: workdive::control::WaitOn::WaitFor("保存成功".into()),
+                    max_ms: 20_000,
+                }),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    *title.lock().unwrap() = "文档 - 保存成功".into();
+    let result = timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("wait_for must end when the text appears")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result, ResultMsg::Executed { .. }), "{result:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "waited {:?}",
+        started.elapsed()
+    );
+}
+
+/// A text wait with the condition already absent from the screen ("wait gone")
+/// returns after a short poll without a model call.
+#[tokio::test]
+async fn wait_gone_ends_when_the_text_is_not_on_screen() {
+    let io = Arc::new(Harness::default());
+    let title = Arc::new(std::sync::Mutex::new("文档 - 已保存".to_string()));
+    let desktop = Arc::new(TitledDesktop {
+        inner: io.clone(),
+        title,
+    });
+    let control = start_control(
+        config(),
+        desktop,
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    let started = std::time::Instant::now();
+    let result = timeout(
+        Duration::from_secs(5),
+        submit(
+            &control,
+            Update::Ready(Action::WaitOn {
+                on: workdive::control::WaitOn::WaitGone("正在保存".into()),
+                max_ms: 20_000,
+            }),
+        ),
+    )
+    .await
+    .expect("wait_gone must end when the text is already gone")
+    .unwrap();
+    assert!(matches!(result, ResultMsg::Executed { .. }), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A desktop whose window title is mutable, for local screen-text proofs.
+struct TitledDesktop {
+    inner: Arc<Harness>,
+    title: Arc<std::sync::Mutex<String>>,
+}
+
+impl DesktopBackend for TitledDesktop {
+    fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        let title = self.title.clone();
+        let fut = self.inner.observe(request);
+        Box::pin(async move {
+            let mut frame = fut.await?;
+            if let Some(window) = frame.active_window.as_mut() {
+                window.title = title.lock().unwrap().clone();
+            }
+            Ok(frame)
+        })
+    }
+    fn apply(
+        &self,
+        id: u64,
+        primitive: Primitive,
+        token: tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'_, Result<Receipt, DesktopError>> {
+        self.inner.apply(id, primitive, token)
+    }
+    fn events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
+        DesktopBackend::events(self.inner.as_ref())
+    }
+    fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {
+        self.inner.release_all_inputs()
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
 #[tokio::test]
 async fn look_back_finds_a_recent_frame_and_refuses_when_history_is_empty() {
     let io = Arc::new(Harness::default());

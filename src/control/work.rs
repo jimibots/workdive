@@ -274,6 +274,18 @@ impl Work {
         self.wait(self.overlay.present_hud(scene, context)).await
     }
 
+    /// Read the local screen text for a text wait. Always a fresh capture:
+    /// the last observation is from before the wait started and would never
+    /// show a change that happened while waiting. The frame is read only for
+    /// the active window and the focused control's text, never sent or stored.
+    async fn text_probe(&self) -> Option<native::ScreenText> {
+        let frame = self
+            .capture_raw(self.capture_request.clone(), None)
+            .await
+            .ok()?;
+        native::screen_text(&frame)
+    }
+
     pub(super) async fn capture_raw(
         &self,
         request: CaptureRequest,
@@ -795,6 +807,46 @@ impl Work {
                                 Ok::<_, ModelError>(())
                             })
                             .await?;
+                        }
+                    }
+                }
+                // Semantic text waits: local screen text (window title, app
+                // name, focused control value) is polled with the same pump
+                // signal / 150 ms fallback as a stable-screen wait; the wait
+                // ends as soon as the condition holds or the cap elapses. No
+                // model call and no pixel change is required.
+                crate::control::WaitOn::WaitFor(ref text)
+                | crate::control::WaitOn::WaitGone(ref text) => {
+                    let want_present = matches!(on, crate::control::WaitOn::WaitFor(_));
+                    loop {
+                        if let Some(screen) = self.text_probe().await
+                            && screen.contains(text) == want_present
+                        {
+                            break;
+                        }
+                        if tokio::time::Instant::now() >= until {
+                            break;
+                        }
+                        let limit = Instant::now() + Duration::from_millis(150);
+                        let wake = limit.min(until);
+                        match self.pump.kick() {
+                            Some(after) => {
+                                self.wait(async {
+                                    let _ = self.pump.wait_change(after, wake).await;
+                                    Ok::<_, ModelError>(())
+                                })
+                                .await?;
+                            }
+                            None => {
+                                self.wait(async {
+                                    tokio::time::sleep(Duration::from_millis(150)).await;
+                                    Ok::<_, ModelError>(())
+                                })
+                                .await?;
+                            }
+                        }
+                        if self.ctx.cancellation_token.is_cancelled() {
+                            return Err(ModelError::Cancelled.into());
                         }
                     }
                 }

@@ -183,6 +183,11 @@ pub enum WaitOn {
     Step,
     /// Wait only until the user speaks or types again, or the cap elapses.
     User,
+    /// Wait until the text appears on screen (active window title, app name
+    /// or the focused control's value, case-insensitive), or the cap elapses.
+    WaitFor(String),
+    /// Wait until the text is gone from screen, or the cap elapses.
+    WaitGone(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -529,6 +534,21 @@ pub struct ControlConfig {
     /// Pre-check addressability from a stable interim transcript and reuse
     /// that verdict for the final utterance that repeats it.
     pub partial_addressability: bool,
+    /// Offer the semantic text waits (`wait_for` / `wait_gone`) to the model.
+    /// Off rejects them with a clear message, so an older prompt never parks
+    /// on a condition it cannot check.
+    pub wait_text: bool,
+    /// Attach local screen-text proof predicates after typing and key actions,
+    /// so a text field that already shows the typed text confirms without a
+    /// remote visual call. Off keeps the original visual-only path.
+    pub local_proof: bool,
+    /// Skip the post-action capture when the only screen change sits inside a
+    /// region that was already changing on its own and the active window is
+    /// unchanged (busy-screen skip). Input actions never skip.
+    pub busy_skip: bool,
+    /// Do not re-upload a frame that is identical to the last one sent in the
+    /// same chat epoch. Off sends every frame again.
+    pub frame_dedup: bool,
     /// Denied app IDs and action classes applied before review.
     pub policy: crate::config::PolicySettings,
     /// Apps whose windows make an observation unsafe to deliver.
@@ -592,6 +612,10 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             instant_commands: settings.instant_commands,
             frame_stream: settings.frame_stream == crate::config::FrameStream::Auto,
             partial_addressability: settings.partial_addressability,
+            wait_text: settings.wait_text,
+            local_proof: settings.local_proof,
+            busy_skip: settings.busy_skip,
+            frame_dedup: settings.frame_dedup,
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,

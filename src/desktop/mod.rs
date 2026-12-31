@@ -34,6 +34,8 @@ pub use geometry::{CoordinateMapper, LogicalPoint};
 #[cfg(target_os = "macos")]
 pub use macos::MacDesktop;
 #[cfg(target_os = "macos")]
+pub use macos::focused_text_value;
+#[cfg(target_os = "macos")]
 pub use macos::set_unknown_text_focus;
 #[cfg(target_os = "windows")]
 pub use win32::Win32Desktop;

@@ -473,6 +473,8 @@ pub(super) fn summary(update: &Update) -> String {
             WaitOn::Screen => format!("Wait for screen (up to {max_ms} ms)"),
             WaitOn::Step => format!("Wait for user step (up to {max_ms} ms)"),
             WaitOn::User => format!("Wait for user (up to {max_ms} ms)"),
+            WaitOn::WaitFor(text) => format!("Wait for {text} (up to {max_ms} ms)"),
+            WaitOn::WaitGone(text) => format!("Wait until {text} is gone (up to {max_ms} ms)"),
         },
         Update::Ready(Action::LookBack { seconds_ago }) => {
             format!("Look back {seconds_ago} s")
