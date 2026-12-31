@@ -1161,10 +1161,10 @@ async fn controls_and_replay() {
     assert!(
         matches!(a.handle(Enter),Action::Request(IpcRequest::UpdateSettings(p)) if p.locale==Some(Locale::ZhCn)&&p.mode.is_none())
     );
-    assert_eq!(
-        a.handle(Char('x')),
-        Action::Request(IpcRequest::ResetSession)
-    );
+    // `x` now opens the Session log page and asks for its entries; Esc
+    // returns to the preferences list before the memory page.
+    assert_eq!(a.handle(Char('x')), Action::Request(IpcRequest::SessionLog));
+    assert_eq!(a.handle(Esc), Action::None);
     assert!(matches!(
         a.handle(Char('g')),
         Action::Request(IpcRequest::MemoryRead { .. })

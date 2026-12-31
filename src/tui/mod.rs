@@ -633,6 +633,7 @@ enum SystemPage {
     Recording,
     Memory,
     Diagnostics,
+    SessionLog,
 }
 
 // The daemon owns one active external job. Keep the cursor, text entry and
@@ -741,6 +742,8 @@ pub struct Console {
     pub profile: MemoryProfileId,
     pub memory_revision: Option<crate::config::MemoryRevision>,
     pub entries: Vec<String>,
+    /// Typed and spoken commands, oldest first, for the Session log page.
+    pub session_log: Vec<crate::session_log::Entry>,
     pub usage: UsageSummary,
     pub history: Vec<HistoryRecord>,
     pub skins: Vec<SkinId>,

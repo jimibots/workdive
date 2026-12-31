@@ -33,7 +33,7 @@ const PREFERENCES: [Hint; 9] = [
     ("", K::RecRow),
     ("g", K::TabMemory),
     ("h", K::TabDiagnostics),
-    ("x", K::PanelResetSession),
+    ("x", K::SessionLog),
 ];
 impl Console {
     pub fn open(path: &Path, root: &Path, cfg: AppConfig, hud: &HudOptions) -> Self {
@@ -142,6 +142,7 @@ impl Console {
             SystemPage::Recording => K::RecRow,
             SystemPage::Memory => K::TabMemory,
             SystemPage::Diagnostics => K::TabDiagnostics,
+            SystemPage::SessionLog => K::SessionLog,
         }));
         b.blank();
         match sys.page {
@@ -246,6 +247,27 @@ impl Console {
                         ])
                     }
                 }
+            }
+            SystemPage::SessionLog => {
+                if self.connection != Connection::Connected {
+                    page.notice = t(K::LiveNeedsDaemon).into()
+                }
+                if self.session_log.is_empty() {
+                    b.push(t(K::SessionLogEmpty))
+                }
+                for (i, entry) in self.session_log.iter().enumerate().rev() {
+                    let (tag, _) = match entry.source {
+                        crate::session_log::Source::Text => (t(K::SessionLogText), ()),
+                        crate::session_log::Source::Voice => (t(K::SessionLogVoice), ()),
+                    };
+                    let line = entry.text.replace(['\n', '\r', '\t'], " ");
+                    let text = ui.safe(&line);
+                    b.item(
+                        sys.entry == i,
+                        format!("{}  {tag}  {text}", entry.time_label()),
+                    );
+                }
+                page.hints.extend([BACK, ("r", K::TuiMemoryReload)]);
             }
             SystemPage::Diagnostics => {
                 for (key, k) in [("h", K::SelfCheckBtn), ("a", K::TuiDoctorAuth)] {
@@ -617,6 +639,12 @@ impl Console {
                     }
                 }
             }
+        } else if sys.page == SystemPage::SessionLog {
+            match k {
+                Char('r') => return Action::Request(IpcRequest::SessionLog),
+                Char('c') if connected => return Action::Request(IpcRequest::ClearSessionLog),
+                _ => sys.scroll.by(k),
+            }
         } else if k == Char('h') || sys.page == SystemPage::Diagnostics {
             sys.page = SystemPage::Diagnostics;
             if !sys.checks.running && matches!(k, Char('h' | 'a')) {
@@ -651,10 +679,12 @@ impl Console {
                         }
                     }
                     K::TabDiagnostics => sys.page = SystemPage::Diagnostics,
-                    K::PanelResetSession if connected => {
-                        return Action::Request(IpcRequest::ResetSession);
+                    K::SessionLog => {
+                        sys.page = SystemPage::SessionLog;
+                        if connected {
+                            return Action::Request(IpcRequest::SessionLog);
+                        }
                     }
-                    K::PanelResetSession => self.notice = Some(K::LiveNeedsDaemon),
                     _ => self.system.picker = Some((key, self.options(key).1)),
                 }
             }
@@ -892,6 +922,12 @@ impl Console {
                 }
                 return;
             }
+            Ok(IpcResponse::SessionLog(entries)) => {
+                self.system.entry = self.system.entry.min(entries.len().saturating_sub(1));
+                self.session_log = entries;
+                return;
+            }
+            Ok(IpcResponse::SessionLogCleared { .. }) => K::TuiResetDone,
             Ok(IpcResponse::Reset(SessionResetOutcome::Reset { .. })) => K::TuiResetDone,
             Ok(IpcResponse::Reset(_)) => K::TuiResetBlocked,
             Ok(IpcResponse::Accepted) if matches!(request, IpcRequest::ReplayHistory { .. }) => {

@@ -23,6 +23,7 @@ import com.workdive.overlay.capture.Geometry
 import com.workdive.overlay.input.WorkDiveAccessibilityService
 import com.workdive.overlay.model.CostLedger
 import com.workdive.overlay.model.ModelConfigStore
+import com.workdive.overlay.model.SessionLogStore
 import com.workdive.overlay.voice.VoiceInput
 import com.workdive.overlay.voice.VoicePhrase
 import kotlinx.coroutines.CoroutineScope
@@ -161,6 +162,10 @@ class AgentService : Service() {
                     stopSelf()
                     return@launch
                 }
+                // Remember what the operator said, tagged 文字 or 语音, for the
+                // 会话记录 page. The store is the file-backed session log.
+                SessionLogStore(java.io.File(filesDir, SessionLogStore.FILE_NAME))
+                    .record(voice, instruction, System.currentTimeMillis())
                 // Local control words never reach the model: "停" halts at once,
                 // "取消" ends this turn without asking anything.
                 when (VoicePhrase.control(instruction)) {

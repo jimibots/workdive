@@ -365,6 +365,7 @@ impl Sheet<'_> {
                     | PanelTarget::Skin
                     | PanelTarget::Models
                     | PanelTarget::Model(_)
+                    | PanelTarget::SessionLog
             )
         );
         let x = if back { 44. } else { 24. };
@@ -452,6 +453,57 @@ impl Sheet<'_> {
             self.text(label, x + 8., top, INK);
         }
         self.y += h;
+    }
+
+    /// The session-log sheet header: a back target on the left and the
+    /// clear button at the top right.
+    fn back_and_clear(&mut self) {
+        let back = self.label(self.locale.text(MsgKey::TuiBack), Type::Body, 120.);
+        let clear = self.label(self.locale.text(MsgKey::SessionLogClear), Type::Value, 120.);
+        let h = (back.height.max(clear.height) + 12.).max(36.);
+        let center = self.y + h / 2.;
+        self.add(
+            [16., self.y, 44. + back.width, h],
+            Content::Target(PanelTarget::Back, false),
+        );
+        self.icon(Symbol::Back, 22., center);
+        let back_top = center - back.height / 2.;
+        self.text(back, 44., back_top, INK);
+        let clear_w = clear.width + 20.;
+        let x = self.right - clear_w;
+        self.add(
+            [x, self.y, clear_w, h],
+            Content::Target(PanelTarget::Action(PanelAction::ClearSessionLog), false),
+        );
+        let clear_top = center - clear.height / 2.;
+        self.text(clear, x + 10., clear_top, INK);
+        self.y += h;
+    }
+
+    /// One session-log line: the text in ink, its source tag after it (same
+    /// line when both fit, below otherwise).
+    fn entry_row(&mut self, title: &str, tag: &str, tag_ink: Color) {
+        let x = 24.;
+        let room = self.right - 8. - x;
+        let tag_label = self.label(tag, Type::Value, room);
+        let title_label = self.label(title, Type::Body, room);
+        let title_w = title_label.width;
+        let title_h = title_label.height;
+        let tag_w = tag_label.width;
+        let tag_h = tag_label.height;
+        let inline = title_h <= 21. && title_w + tag_w + 14. <= room;
+        self.y += 6.;
+        let top = self.y;
+        if inline {
+            self.text(title_label, x, top, INK);
+            self.text(tag_label, self.right - 8. - tag_w, top, tag_ink);
+            self.y = top + title_h;
+        } else {
+            self.text(title_label, x, top, INK);
+            self.text(tag_label, x, top + title_h + 1., tag_ink);
+            self.y = top + title_h + 1. + tag_h;
+        }
+        self.y += 6.;
     }
 
     fn main(&mut self, model: &QuickPanel, style: HudStyle, last_visible: HudStyle) {
@@ -567,10 +619,12 @@ impl Sheet<'_> {
             false,
             None,
         );
+        let entries = model.session_log.len();
+        let count = entries.to_string();
         self.row(
-            l.text(MsgKey::PanelResetSession),
-            None,
-            Some(Action(PanelAction::ResetSession)),
+            l.text(MsgKey::SessionLog),
+            (entries > 0).then_some(count.as_str()),
+            Some(SessionLog),
             false,
             None,
         );
@@ -676,6 +730,22 @@ impl Sheet<'_> {
                     );
                 }
             }
+            SessionLog => {
+                // Typed and spoken commands, oldest first, each with its
+                // source tag; the clear button sits in the sheet header.
+                if model.session_log.is_empty() {
+                    self.row(l.text(MsgKey::SessionLogEmpty), None, None, false, None);
+                }
+                for entry in model.session_log.iter().rev() {
+                    let (tag_key, ink) = match entry.source {
+                        crate::session_log::Source::Text => (MsgKey::SessionLogText, SECONDARY),
+                        crate::session_log::Source::Voice => (MsgKey::SessionLogVoice, VERMILION),
+                    };
+                    let line = entry.text.replace(['\n', '\r', '\t'], " ");
+                    let title = format!("{}  {}", entry.time_label(), line);
+                    self.entry_row(&title, l.text(tag_key), ink);
+                }
+            }
             // The companion always docks at the top right; there is no picker.
             _ => {}
         }
@@ -760,15 +830,19 @@ impl Popover {
             items: Vec::new(),
             gear: None,
         };
-        if self.picker.is_some() {
+        if let Some((picker, _, _)) = &self.picker {
             sheet.y = 12.;
-            sheet.row(
-                locale.text(MsgKey::TuiBack),
-                None,
-                Some(PanelTarget::Back),
-                false,
-                None,
-            );
+            if matches!(picker, PanelTarget::SessionLog) {
+                sheet.back_and_clear();
+            } else {
+                sheet.row(
+                    locale.text(MsgKey::TuiBack),
+                    None,
+                    Some(PanelTarget::Back),
+                    false,
+                    None,
+                );
+            }
         } else {
             sheet.header(model);
             sheet.immediate(model, labels);

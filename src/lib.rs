@@ -19,6 +19,7 @@ pub mod permissions;
 pub mod recording;
 #[cfg(target_os = "linux")]
 pub mod session;
+pub mod session_log;
 pub mod telemetry;
 pub mod tray;
 pub mod tui;

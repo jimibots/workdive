@@ -23,6 +23,8 @@ pub enum PanelAction {
     Stop,
     ToggleMute,
     ResetSession,
+    /// Clear every entry of the session log (the sheet's top-right button).
+    ClearSessionLog,
     ShowAgentPermission,
     /// Open the System Settings pane for a permission the pause complains about.
     OpenInputMonitoring,
@@ -68,6 +70,9 @@ pub struct QuickPanel {
     /// Candidate bindings the panel can switch to, per role. Empty when the
     /// host has not supplied a configuration (previews and tests).
     pub models: Vec<RoleModels>,
+    /// Typed (`text`) and spoken (`voice`) commands, oldest first, shown in
+    /// the Session log sheet.
+    pub session_log: Vec<crate::session_log::Entry>,
 }
 
 impl QuickPanel {
@@ -178,6 +183,8 @@ pub enum PanelTarget {
     Anchor,
     Models,
     Model(ModelRole),
+    /// The sheet listing typed and spoken commands, oldest first.
+    SessionLog,
     Back,
     Action(PanelAction),
 }
@@ -271,9 +278,12 @@ impl Popover {
         }
         let previous = self.picker.take();
         match target {
-            PanelTarget::Action(_) => {
-                // Closing a picker returns to the main sheet's scroll position.
-                if let Some((_, _, main_offset)) = previous {
+            PanelTarget::Action(command) => {
+                if previous.is_some() && matches!(command, PanelAction::ClearSessionLog) {
+                    // Clearing redraws the same sheet instead of closing it.
+                    self.picker = previous;
+                } else if let Some((_, _, main_offset)) = previous {
+                    // Closing a picker returns to the main sheet's scroll position.
                     self.offset = main_offset;
                 }
             }
@@ -425,14 +435,7 @@ mod tests {
         let view = render(&model, Locale::En, PILL, SCREEN, 1., &mut fonts).unwrap();
         assert!(model.replay_action().is_none());
         assert!(view.targets().all(|(_, t)| t != &Action(replay.clone())));
-        for cmd in [
-            Resume,
-            ToggleMute,
-            ShowAgentPermission,
-            ResetSession,
-            OpenConsole,
-            Quit,
-        ] {
+        for cmd in [Resume, ToggleMute, ShowAgentPermission, OpenConsole, Quit] {
             assert_eq!(
                 activate(&mut Popover::default(), &view, Action(cmd.clone())),
                 Some(cmd)

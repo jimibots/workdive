@@ -30,7 +30,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Page { HOME, GUIDE, SETTINGS, MODEL, SPEECH, NETWORK, TOOLS, LOG }
+enum class Page { HOME, GUIDE, SETTINGS, MODEL, SPEECH, NETWORK, TOOLS, LOG, SESSION_LOG }
 
 class MainActivity : Activity() {
     companion object {
@@ -215,6 +215,7 @@ class MainActivity : Activity() {
             }
             Page.SETTINGS -> show(Page.HOME)
             Page.LOG -> show(Page.TOOLS)
+            Page.SESSION_LOG -> show(Page.SETTINGS)
             else -> show(Page.SETTINGS)
         }
     }

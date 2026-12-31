@@ -478,8 +478,12 @@ async fn launch(
             overlay.clone(),
         )
     });
+    let mut control_config = control::ControlConfig::from(&app);
+    // The session log survives a restart: one JSON line per typed or spoken
+    // command under the config directory.
+    control_config.session_log_path = Some(root.join("session-log.jsonl"));
     let control = ControlHandle::start_with_runtime(
-        control::ControlConfig::from(&app),
+        control_config,
         desktop.clone(),
         overlay.clone(),
         audio.clone(),

@@ -537,6 +537,10 @@ pub struct ControlConfig {
     /// Root for dated workspace session records. `None` uses `~/.workdive/workspace`
     /// when the home directory is available; tests point this at a temp dir.
     pub workspace_root: Option<std::path::PathBuf>,
+    /// File for the typed/spoken command log (`session-log.jsonl`). `None`
+    /// keeps the log in memory only; the executable points this at the config
+    /// directory so the list survives a restart.
+    pub session_log_path: Option<std::path::PathBuf>,
 }
 
 const DOUBLE_ESCAPE_WINDOW: Duration = Duration::from_millis(350);
@@ -594,6 +598,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
                 ..Default::default()
             },
             workspace_root: None,
+            session_log_path: None,
         }
     }
 }
@@ -660,6 +665,10 @@ enum Control {
     Subscribe(Reply<broadcast::Receiver<SessionEvent>>),
     Command(CommandOrigin, String, CommandReply),
     ResetSession(SessionResetReason, Reply<SessionResetOutcome>),
+    /// Every typed or spoken command recorded for the session log, oldest first.
+    SessionLog(Reply<Vec<crate::session_log::Entry>>),
+    /// Drop every session log entry; answers with how many were removed.
+    ClearSessionLog(Reply<usize>),
     Pause(Reply<()>),
     SetExecutionMode(ExecutionMode, Reply<()>),
     SetPacing(ActionPacing, Reply<()>),
@@ -848,6 +857,16 @@ impl ControlHandle {
         reason: SessionResetReason,
     ) -> Result<SessionResetOutcome, ControlError> {
         ask(&self.controls, |tx| Control::ResetSession(reason, tx)).await
+    }
+
+    /// The session log: every typed and spoken command, oldest first.
+    pub async fn session_log(&self) -> Result<Vec<crate::session_log::Entry>, ControlError> {
+        ask(&self.controls, Control::SessionLog).await
+    }
+
+    /// Clear the session log and answer how many entries were removed.
+    pub async fn clear_session_log(&self) -> Result<usize, ControlError> {
+        ask(&self.controls, Control::ClearSessionLog).await
     }
 
     /// A proposal requiring review returns a Nack without applying it. Only a

@@ -788,6 +788,17 @@ impl Owner {
         self.workspace_flush_reply();
         self.workspace_begin(&text, workspace_task);
         self.workspace_user(&text);
+        // Log the accepted command for the panel's Session log sheet: spoken
+        // input is tagged `voice`, everything else `text`.
+        let source = if origin == CommandOrigin::CommittedSpeech {
+            crate::session_log::Source::Voice
+        } else {
+            crate::session_log::Source::Text
+        };
+        self.session_log.record(source, &text);
+        if self.runtime.handle_panel_locally {
+            self.refresh_local_panel();
+        }
         if let Some(intent) = RememberIntent::parse(&text) {
             let temporary = origin == CommandOrigin::CommittedSpeech
                 && self.voice_grant.is_none()

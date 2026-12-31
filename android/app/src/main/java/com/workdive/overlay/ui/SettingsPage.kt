@@ -27,6 +27,7 @@ import com.workdive.overlay.model.CostLedger
 import com.workdive.overlay.model.ModelConfig
 import com.workdive.overlay.model.Pricing
 import com.workdive.overlay.model.ModelConfigStore
+import com.workdive.overlay.model.SessionLogStore
 import com.workdive.overlay.model.testModelConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,12 +87,22 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         Page.NETWORK -> "网络"
         Page.TOOLS -> "诊断与测试"
         Page.LOG -> "最近日志"
+        Page.SESSION_LOG -> "会话记录"
         else -> "设置"
     }
     put(stack(false).apply {
         put(icon(Glyph.BACK, "返回") { back() }, w = dp(48), h = dp(48))
         put(label(title, 20, bold = true).apply { isAccessibilityHeading = true }, w = 0, weight = 1f)
-        put(View(context), w = dp(48), h = dp(48))
+        if (page == Page.SESSION_LOG) {
+            put(label("清除", 16, alert, bold = true).apply {
+                action(radius = 12) { clearSessionLogDialog() }
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                setPadding(dp(12), 0, dp(12), 0)
+            }, w = WRAP_CONTENT, h = dp(48))
+        } else {
+            put(View(context), w = dp(48), h = dp(48))
+        }
     })
     when (page) {
         Page.SETTINGS -> {
@@ -103,6 +114,7 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                 show(Page.HOME)
                 if (!AgentSession.state.value.running) beginVoice()
             }
+            row("会话记录", sessionLogSummary()) { show(Page.SESSION_LOG) }
             row("用户操作时暂停", if (prefs.getBoolean("takeover_pauses", true)) "开" else "关") {
                 val next = !prefs.getBoolean("takeover_pauses", true)
                 prefs.edit().putBoolean("takeover_pauses", next).apply()
@@ -348,6 +360,29 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
             }
             row("最近日志") { show(Page.LOG) }
         }
+        Page.SESSION_LOG -> {
+            val entries = sessionLog().entries()
+            if (entries.isEmpty()) {
+                put(label("暂无会话记录", 16, muted).apply { gravity = Gravity.START }, 24)
+            } else {
+                // Newest first: the most recent command is the one being looked for.
+                for (e in entries.reversed()) {
+                    val row = stack().apply {
+                        setPadding(0, dp(8), 0, dp(8))
+                        put(stack(false).apply {
+                            put(label(if (e.voice) "语音" else "文字", 13, if (e.voice) alert else muted, bold = true), w = WRAP_CONTENT)
+                            put(label(clockTime(e.atMs), 13, muted), w = WRAP_CONTENT, start = 8)
+                        })
+                        put(label(e.text, 17, ink).apply {
+                            maxLines = 4
+                            setTextIsSelectable(false)
+                        }, 4)
+                    }
+                    put(row, 10)
+                    put(View(context).apply { setBackgroundColor(edge) }, h = 1)
+                }
+            }
+        }
         Page.LOG -> {
             // Prefer the durable file so a restarted process still shows the last session.
             val lines = OverlayLog.fileTail(60).ifEmpty { OverlayLog.snapshot().takeLast(60) }
@@ -355,6 +390,32 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
         }
         else -> error("Unexpected settings page")
     }
+}
+
+private fun MainActivity.sessionLog(): SessionLogStore =
+    SessionLogStore(java.io.File(filesDir, SessionLogStore.FILE_NAME))
+
+private fun MainActivity.sessionLogSummary(): String {
+    val n = sessionLog().entries().size
+    return if (n == 0) "暂无记录" else "$n 条"
+}
+
+private fun MainActivity.clearSessionLogDialog() {
+    AlertDialog.Builder(this)
+        .setTitle("清除会话记录？")
+        .setMessage("会删除本机保存的全部文字输入与语音转写记录，无法恢复。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("清除") { _, _ ->
+            sessionLog().clear()
+            toast("已清除会话记录")
+            show(Page.SESSION_LOG)
+        }
+        .show()
+}
+
+private fun clockTime(atMs: Long): String {
+    val d = java.util.Date(atMs)
+    return java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(d)
 }
 
 private fun MainActivity.ledger(): CostLedger =

@@ -199,6 +199,8 @@ pub(super) struct Owner {
     /// id + action digest. Admission reuses an `Allow` answer for the exact
     /// same question on the same frame.
     verdicts: VerdictCache,
+    /// Every typed or spoken command accepted by this session, newest last.
+    session_log: crate::session_log::SessionLog,
 }
 
 /// Whether a streamed action can be risk-prefetched. Only actions whose
@@ -230,6 +232,7 @@ impl Owner {
         runtime: ControlRuntime,
     ) -> Self {
         let events = broadcast::channel(256).0;
+        let session_log_path = config.session_log_path.clone();
         let mut owner = Self {
             outcomes: broadcast::channel(16).0,
             budget: None,
@@ -320,6 +323,7 @@ impl Owner {
             pump: None,
             pump_view: pump::PumpView::default(),
             verdicts: VerdictCache::default(),
+            session_log: crate::session_log::SessionLog::open(session_log_path),
         };
         // A bound session meter checks each route at dispatch, including its FreeLocal exemption.
         owner.budget = owner.make_budget();
@@ -678,6 +682,13 @@ impl Owner {
             Control::ResetSession(reason, reply) => {
                 let _ = reply.send(self.reset_session(reason).await);
             }
+            Control::SessionLog(reply) => {
+                let _ = reply.send(Ok(self.session_log.entries()));
+            }
+            Control::ClearSessionLog(reply) => {
+                let _ = reply.send(Ok(self.session_log.clear()));
+                self.refresh_local_panel();
+            }
             Control::Pause(reply) => {
                 let result = if self.status.state == Terminated {
                     Err(ControlError::Blocked(Terminated))
@@ -993,6 +1004,11 @@ impl Owner {
         }
     }
 
+    /// The session log entries the panel renders, oldest first.
+    pub(super) fn session_log_entries(&self) -> Vec<crate::session_log::Entry> {
+        self.session_log.entries()
+    }
+
     pub(super) fn refresh_local_panel(&self) {
         if !self.runtime.handle_panel_locally {
             return;
@@ -1014,6 +1030,7 @@ impl Owner {
             pause_error: self.status.pause_error.clone(),
             permission_needed: self.status.permission_needed,
             transcript: self.transcript(),
+            session_log: self.session_log.entries(),
             settings,
             ..Default::default()
         };
@@ -1059,6 +1076,9 @@ impl Owner {
                 }
             }
             StartRecording | StopRecording => return,
+            ClearSessionLog => {
+                let _ = self.session_log.clear();
+            }
             Resume => {
                 let _ = self.resume().await;
             }

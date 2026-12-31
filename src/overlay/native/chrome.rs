@@ -175,6 +175,7 @@ impl Chrome {
                     | PanelAction::SetLocale(_)
                     | PanelAction::SelectSkin(_)
                     | PanelAction::SetModel(..)
+                    | PanelAction::ClearSessionLog
             ) | None
         ) {
             if changed {

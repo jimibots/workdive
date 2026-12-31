@@ -508,6 +508,7 @@ impl DaemonServer {
                 uplink_progress: None,
                 transcript: None,
                 models,
+                session_log: self.control().session_log().await.unwrap_or_default(),
             }));
         }
     }
@@ -631,6 +632,15 @@ impl DaemonServer {
             Resume => control.resume().await?,
             Stop => self.stop().await?,
             Shutdown => return Ok(IpcResponse::Accepted),
+            SessionLog => {
+                let entries = control.session_log().await?;
+                return Ok(IpcResponse::SessionLog(entries));
+            }
+            ClearSessionLog => {
+                let removed = control.clear_session_log().await?;
+                self.refresh_panel().await;
+                return Ok(IpcResponse::SessionLogCleared { removed });
+            }
             ResetSession => {
                 let job = self.0.job.lock().await;
                 if job.as_ref().is_some_and(|j| j.pending.is_some()) {
@@ -763,6 +773,7 @@ impl DaemonServer {
             Resume => return self.request(IpcRequest::Resume).await,
             Stop => return self.request(IpcRequest::Stop).await,
             ResetSession => return self.request(IpcRequest::ResetSession).await,
+            ClearSessionLog => return self.request(IpcRequest::ClearSessionLog).await,
             ReplayHistory {
                 session_id,
                 timestamp_ms,

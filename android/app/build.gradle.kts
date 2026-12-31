@@ -40,7 +40,7 @@ android {
         minSdk = 33
         targetSdk = 36
         versionCode = 2
-        versionName = "0.7.22"
+        versionName = "0.7.23"
         buildConfigField("String", "DEFAULT_MODEL_ENDPOINT", secretField("DEFAULT_MODEL_ENDPOINT", "https://api.deepseek.com/chat/completions"))
         buildConfigField("String", "DEFAULT_MODEL_ID", secretField("DEFAULT_MODEL_ID", "deepseek-chat"))
         buildConfigField("String", "DEFAULT_MODEL_API_KEY", secretField("DEFAULT_MODEL_API_KEY", ""))

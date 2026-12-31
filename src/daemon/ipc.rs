@@ -64,6 +64,10 @@ pub enum IpcRequest {
     Resume,
     Stop,
     ResetSession,
+    /// Every typed or spoken command of the session log, oldest first.
+    SessionLog,
+    /// Drop every session log entry.
+    ClearSessionLog,
     UpdateSettings(RuntimeSettingsPatch),
     ReplayHistory {
         session_id: Uuid,
@@ -149,6 +153,10 @@ pub enum IpcResponse {
     },
     Settings(RuntimeSettings),
     Reset(SessionResetOutcome),
+    SessionLog(Vec<crate::session_log::Entry>),
+    SessionLogCleared {
+        removed: usize,
+    },
     Memory {
         profile: MemoryProfileId,
         revision: MemoryRevision,

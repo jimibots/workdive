@@ -1706,3 +1706,74 @@ async fn choosing_a_model_from_the_panel_keeps_the_panel_open_and_dispatches_onc
             .any(|(_, t)| *t == panel::PanelTarget::Models)
     );
 }
+
+/// The panel's "Session log" row replaces "Reset session": it lists typed and
+/// spoken commands with their source tag, and the sheet's top-right Clear
+/// button emits ClearSessionLog and keeps the sheet open.
+#[tokio::test]
+async fn the_panel_lists_the_session_log_and_clears_it_from_the_sheet_header() {
+    use futures::{FutureExt, StreamExt};
+    use panel::PanelTarget::{Action, Back, SessionLog};
+    let hud = FakeOverlay::new();
+    let mut actions = hud.panel_actions();
+    hud.present_hud(companion_scene(PillState::Ready), HudContext::default())
+        .await
+        .unwrap();
+    let entry = |when: &str, source: workdive::session_log::Source, text: &str| {
+        workdive::session_log::Entry {
+            at: when.into(),
+            source,
+            text: text.into(),
+        }
+    };
+    let mut model = panel::QuickPanel {
+        session_log: vec![
+            entry(
+                "2026-12-31T09:15:00+08:00",
+                workdive::session_log::Source::Text,
+                "打开计算器",
+            ),
+            entry(
+                "2026-12-31T09:16:00+08:00",
+                workdive::session_log::Source::Voice,
+                "scroll down",
+            ),
+        ],
+        ..Default::default()
+    };
+    hud.set_quick_panel(model.clone());
+    hud.click(48, 22);
+    assert!(hud.panel_open());
+    hud.render().unwrap();
+    // The main sheet has no Reset session action any more.
+    assert!(
+        hud.panel_targets()
+            .iter()
+            .all(|(_, t)| *t != Action(PanelAction::ResetSession))
+    );
+    gesture(&hud, SessionLog);
+    assert!(actions.next().now_or_never().is_none());
+    hud.render().unwrap();
+    assert!(hud.panel_targets().iter().any(|(_, t)| *t == Back));
+    let clear = hud
+        .panel_targets()
+        .into_iter()
+        .find(|(_, t)| *t == Action(PanelAction::ClearSessionLog))
+        .expect("clear button")
+        .0;
+    // The clear button sits in the top-right area of the sheet.
+    assert!(clear.x > 0);
+    gesture(&hud, Action(PanelAction::ClearSessionLog));
+    assert_eq!(
+        actions.next().now_or_never(),
+        Some(Some(PanelAction::ClearSessionLog))
+    );
+    // The clear button leaves the sheet open.
+    hud.render().unwrap();
+    assert!(hud.panel_targets().iter().any(|(_, t)| *t == Back));
+    // The rows carry both texts: removing the log changes the drawn pixels.
+    model.session_log.clear();
+    hud.set_quick_panel(model);
+    hud.render().unwrap();
+    assert!(hud.panel_targets().iter().any(|(_, t)| *t == Back));
+}

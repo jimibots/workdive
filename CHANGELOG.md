@@ -6,6 +6,40 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.23 — 2026-12-31
+
+面板里的「重置会话」改为「会话记录」：记录每次文字输入与语音转写（分别标记 `文字` / `语音`），可在会话记录页查看并清除；Android 端同步加入。
+
+### 会话记录数据层（`src/session_log.rs`）
+- 新模块 `session_log`：`SessionLog` 记录每条被接受的命令（本地时间 RFC 3339、来源 `text` / `voice`、原文），追加写入 `<配置目录>/session-log.jsonl`，内存与磁盘同步，最多保留 500 条（超出丢弃最旧）。
+- `record` 忽略空白文本；`entries()` 升序返回全部；`clear()` 清空内存并截断文件，返回删除条数。单测覆盖 记录/重开/清空/裁剪。
+
+### 控制层与 IPC（`control` / `daemon`）
+- `ControlConfig.session_log_path`（`main.rs` 指向 `default_config_dir()/session-log.jsonl`，测试可注入临时路径；`None` 仅内存）。
+- `Owner.command()` 在命令被接受后按来源记入会话日志：`CommandOrigin::CommittedSpeech` → `voice`，其余 → `text`；`handle_panel_locally` 时立即刷新面板。
+- `ControlHandle::session_log()` / `clear_session_log()`；IPC 新增 `IpcRequest::SessionLog` / `ClearSessionLog` 与 `IpcResponse::SessionLog(Vec<Entry>)` / `SessionLogCleared { removed }`；daemon 的 `panel_action` 处理 `ClearSessionLog` 并刷新面板；`DaemonServer::refresh_panel` 把日志带进 `QuickPanel.session_log`。
+
+### HUD 面板会话记录页（`overlay/panel`）
+- 主列表的「重置会话」行改为「会话记录」（有记录时右侧显示条数），点击进入会话记录 sheet；`PanelTarget::SessionLog`、`PanelAction::ClearSessionLog` 新增。
+- 记录页：返回按钮在左，**右上角「清除」**按钮在右（`ClearSessionLog`），条目按时间倒序（最新在上），每条显示 `HH:MM 原文` 与来源标记（`文字` 中性色 / `语音` 朱红）。
+- 清除后 sheet 保持打开（`chrome.panel_click` 不再因 `ClearSessionLog` 关闭面板），空列表显示「暂无会话记录」。
+- 新增 i18n 文案 5 个（`SessionLog`/`SessionLogText`/`SessionLogVoice`/`SessionLogEmpty`/`SessionLogClear`，七语言含 ASCII 回退）；`MsgKey::ALL` 450 → 455。
+
+### TUI（`tui`）
+- 设置页 `x` 行由「重置会话」改为「会话记录」：进入 `SystemPage::SessionLog` 显示记录列表（按时间倒序，带 `文字`/`语音` 标记），`r` 重读、`c` 清除（`IpcRequest::ClearSessionLog`）、`Esc` 返回；`IpcResponse::SessionLog` / `SessionLogCleared` 处理。
+
+### Android（`android/`）
+- 新增 `model/SessionLogStore.kt`（`files/session-log.jsonl`，`SessionEntry(atMs, voice, text)`，上限 500，`record/entries/clear`）。
+- `AgentService.begin()` 在收到指令后记录来源（`voice` 或文字）。
+- 设置页新增「会话记录」行（显示条数）→ 新页面 `Page.SESSION_LOG`：标题栏右侧「清除」按钮（确认对话框后清空并刷新），列表按时间倒序显示 `文字`/`语音` 标签、时间与原文，空态提示「暂无会话记录」。
+- Android 单测 `SessionLogStoreTest`（记录/重开/清空/裁剪）。
+
+### 测试
+- `tests/control_suite.rs::typed_and_spoken_commands_are_logged_with_their_source_and_cleared`
+- `tests/hud_overlay_suite.rs::the_panel_lists_the_session_log_and_clears_it_from_the_sheet_header`
+- `tests/tui_suite.rs` 更新 `x` 键期望为 `IpcRequest::SessionLog`
+- 全量 `cargo test`（55 套件）与 `cargo fmt` 通过；Android `testDebugUnitTest` 通过。
+
 ## v0.7.22 — 2026-12-31
 
 移除仓库内的静态站点（`site/` 目录及其配套的 Pages 部署工作流与字体许可条目）。站点内容已不再随仓库维护，仓库只保留源码、文档与构建脚本。

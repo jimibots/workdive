@@ -8350,3 +8350,51 @@ async fn instant_commands_do_not_create_workspace_sessions() {
     );
     control.stop().await.unwrap();
 }
+
+/// Typed and spoken commands both land in the session log with their source,
+/// newest last; clearing drops every entry and survives as a file truncation.
+#[tokio::test]
+async fn typed_and_spoken_commands_are_logged_with_their_source_and_cleared() {
+    use workdive::session_log::Source;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-log.jsonl");
+    let io = Arc::new(Harness::default());
+    let control = io
+        .start_with_config(ControlConfig {
+            session_log_path: Some(path.clone()),
+            ..config()
+        })
+        .await;
+    // A typed command (HUD local text).
+    control.command("打开计算器".into()).await.unwrap();
+    tokio::task::yield_now().await;
+    // A spoken command, accepted through the speech origin.
+    let _ = control
+        .command_with_origin(CommandOrigin::CommittedSpeech, "scroll down".into())
+        .await;
+    let entries = control.session_log().await.unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.text == "打开计算器" && e.source == Source::Text),
+        "{entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.text == "scroll down" && e.source == Source::Voice),
+        "{entries:?}"
+    );
+    // The file on disk mirrors the list.
+    let on_disk = workdive::session_log::SessionLog::open(Some(path.clone()));
+    assert_eq!(on_disk.entries().len(), entries.len());
+
+    let removed = control.clear_session_log().await.unwrap();
+    assert!(removed >= 2, "{removed}");
+    assert!(control.session_log().await.unwrap().is_empty());
+    assert!(
+        workdive::session_log::SessionLog::open(Some(path))
+            .entries()
+            .is_empty()
+    );
+}
