@@ -116,7 +116,7 @@ fn frame_delta(before: &Observation, after: &Observation) -> FrameDelta {
     if !decision.send_frame {
         return FrameDelta::Same;
     }
-    let mut roi_gate = FrameGate::default();
+    let roi_gate = FrameGate::default();
     if roi_gate.compare_roi(before, after, before.bounds) == RoiComparison::Unchanged {
         return FrameDelta::Same;
     }
