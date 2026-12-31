@@ -6,6 +6,19 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.22 — 2026-12-31
+
+移除仓库内的静态站点（`site/` 目录及其配套的 Pages 部署工作流与字体许可条目）。站点内容已不再随仓库维护，仓库只保留源码、文档与构建脚本。
+
+### 删除内容
+- 整个 `site/` 目录（69 个跟踪文件，约 9.8 MB）：`index.html`、多语言页面、`notes/` 与对比专题、`assets/` 字体/图片、`llms*.txt`、`robots.txt`、`sitemap.xml`、`styles.css`、`showcase.js` 等。
+- `.github/workflows/pages.yml`（Push `site/**` 时构建并部署 GitHub Pages 的工作流）。
+- `THIRD_PARTY_LICENSES/OFL-1.1.txt`，以及 `NOTICE` 中「Bundled web fonts (site/assets/fonts)」整节与对应许可指向行（JetBrains Mono / Plus Jakarta Sans / Space Grotesk 随站点一起移除，仓库内已无使用）。
+
+### 版本与测试
+- 全仓版本 0.7.21 → 0.7.22（`Cargo.toml`、`Cargo.lock` workdive 段、`Info.plist`、`build.gradle.kts`、`ChatClient.kt` UA、七份 README、`skills/workdive/SKILL.md`）。
+- `tests/licensing_suite.rs`、`tests/readme_i18n_suite.rs`、`tests/agent_docs_suite.rs` 均通过；`cargo test` 全量通过。
+
 ## v0.7.21 — 2026-12-31
 
 把 WorkDive 作为 agent 的「自身说明层」落成文件：`AGENTS.md` / `PROMPT.md` / `TOOLS.md` 三个根文件 + `skills/` 能力包 + `~/.workdive/workspace/` 按日期时间记录的会话工作区。仓库放模板，首次运行复制到 `~/.workdive/`，加载时叠加到既有系统提示之前。

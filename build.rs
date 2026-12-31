@@ -13,7 +13,7 @@ fn main() {
         build.flag("-fobjc-arc").flag("-fblocks");
         // Cargo runs the same build script for tests and normal builds. Only
         // the Rust unit tests link this second copy of the bridge.
-        let mut base = build.clone();
+        let base = build.clone();
         let fixture = "tests/fixtures/screencapturekit.m";
         println!("cargo:rerun-if-changed={fixture}");
         base.clone()

@@ -110,20 +110,6 @@ https://github.com/qybaihe/skyphone
 MIT. The Android app began as an import of the skyphone Android overlay app
 (through v0.4.x) and was reworked into the WorkDive Android agent.
 
-Bundled web fonts (site/assets/fonts)
--------------------------------------
-JetBrains Mono
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-SIL Open Font License 1.1.
-
-Plus Jakarta Sans
-Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
-SIL Open Font License 1.1.
-
-Space Grotesk
-Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
-SIL Open Font License 1.1.
-
 Bundled speech model
 --------------------
 Silero VAD (silero_vad.onnx)
@@ -136,8 +122,6 @@ License texts
 -------------
 THIRD_PARTY_LICENSES/Apache-2.0.txt applies to opendyv, open-skydive,
 OPENDIVE, Steelman-Labs/dexter, self_cell and r-efi as indicated above.
-THIRD_PARTY_LICENSES/OFL-1.1.txt applies to JetBrains Mono, Plus Jakarta Sans,
-and Space Grotesk under site/assets/fonts/.
 THIRD_PARTY_LICENSES/silero-vad-MIT.txt applies to the bundled Silero VAD model.
 THIRD_PARTY_LICENSES/open-skydive-MIT.txt
 THIRD_PARTY_LICENSES/freefall-MIT.txt
