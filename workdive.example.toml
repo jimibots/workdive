@@ -41,9 +41,12 @@ unknown_text_focus = "block"
 risk_frame_max_age_ms = 100
 # Local phrases matched before any model: "core", "extended" (default) or "off".
 instant_commands = "extended"
-# Background screen sampler ("auto") wakes post-action and wait-on-screen
-# waits as soon as the picture changes; "off" (default) keeps fixed polling.
-frame_stream = "off"
+# Background screen sampler ("auto", default) wakes post-action and
+# wait-on-screen waits as soon as the picture changes; "off" keeps fixed polling.
+frame_stream = "auto"
+# Skip the remote verification of a non-input step when the only change is
+# noise inside a region that was already changing on its own.
+busy_skip = true
 # Pre-check addressability from a stable interim transcript (off by default).
 partial_addressability = false
 # Offer wait_for / wait_gone text waits to the model (local, no model call).

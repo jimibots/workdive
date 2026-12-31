@@ -3179,6 +3179,15 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Quadros pulados",
             "Пропущено кадров",
         ],
+        UsageFramesSkippedBusy => [
+            "Busy-screen skips",
+            "忙屏跳过",
+            "忙画面スキップ",
+            "바쁜 화면 건너뛰기",
+            "Saltos por pantalla ocupada",
+            "Saltos por tela ocupada",
+            "Пропуски занятого экрана",
+        ],
         UsageBytesAvoided => [
             "Bytes saved",
             "节省流量",
@@ -6975,6 +6984,15 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Cuadros omitidos",
             "Quadros pulados",
             "Propushcheno kadrov",
+        ],
+        UsageFramesSkippedBusy => [
+            "Busy-screen skips",
+            "Mangping tiaoguo",
+            "Bouga men sukippu",
+            "Bappeun hwamyeon geonneottwigi",
+            "Saltos por pantalla ocupada",
+            "Saltos por tela ocupada",
+            "Propiski zanyatogo ekrana",
         ],
         UsageBytesAvoided => [
             "Bytes saved",

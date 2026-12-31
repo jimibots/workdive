@@ -1033,6 +1033,7 @@ impl Console {
                     (K::UsageCached, u.cached_tokens),
                     (K::UsageImagesSent, u.images_sent),
                     (K::UsageFramesSkipped, u.frames_skipped),
+                    (K::UsageFramesSkippedBusy, u.frames_skipped_busy),
                     (K::UsageBytesAvoided, u.bytes_avoided),
                     (K::UsageDecisionsSaved, u.decider_calls_saved),
                 ] {

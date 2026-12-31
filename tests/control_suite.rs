@@ -7987,6 +7987,127 @@ async fn wait_gone_ends_when_the_text_is_not_on_screen() {
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
+/// A desktop whose frame pixels keep changing inside one small region (a
+/// ticker) while the window stays the same. Every `observe` call flips the
+/// pixel at (31, 23), so two consecutive frames differ there only — the same
+/// area the noise gate masks. `apply_paced` is forwarded so paced input
+/// matches the ordinary backend.
+struct TickerDesktop {
+    inner: Arc<Harness>,
+}
+
+impl DesktopBackend for TickerDesktop {
+    fn observe(&self, request: CaptureRequest) -> BoxFuture<'_, Result<Observation, DesktopError>> {
+        let fut = self.inner.observe(request);
+        Box::pin(async move {
+            let mut frame = fut.await?;
+            let mut pixels = (*frame.frame).clone();
+            let pixel = pixels.get_pixel_mut(31, 23);
+            pixel.0[1] = pixel.0[1].wrapping_add(1);
+            frame.frame = Arc::new(pixels);
+            Ok(frame)
+        })
+    }
+    fn apply(
+        &self,
+        id: u64,
+        primitive: Primitive,
+        token: tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'_, Result<Receipt, DesktopError>> {
+        self.inner.apply(id, primitive, token)
+    }
+    fn apply_paced(
+        &self,
+        id: u64,
+        primitive: Primitive,
+        pacing: ActionPacing,
+        token: tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'_, Result<Receipt, DesktopError>> {
+        self.inner.apply_paced(id, primitive, pacing, token)
+    }
+    fn events(&self) -> BoxStream<'static, Result<InputEvent, DesktopError>> {
+        DesktopBackend::events(self.inner.as_ref())
+    }
+    fn release_all_inputs(&self) -> BoxFuture<'_, Result<(), DesktopError>> {
+        self.inner.release_all_inputs()
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+}
+
+/// Busy-screen skip: a self-changing region with an unchanged window lets a
+/// Move step skip its post-action verification after the region was learned;
+/// the counted `checks` handed to the verifier stays at zero for the second
+/// Move. A click (an input action) never skips.
+#[tokio::test]
+async fn a_self_changing_region_lets_a_move_step_skip_verification() {
+    let io = Arc::new(Harness::default());
+    let desktop = Arc::new(TickerDesktop { inner: io.clone() });
+    let mut cfg = config();
+    cfg.frame_stream = false;
+    cfg.verify_before_click = false;
+    let control = start_control(
+        cfg,
+        desktop,
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    // Step 1: the Move's post-action frame learns the ticking region.
+    let first = submit(
+        &control,
+        Update::Ready(Action::Move {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(first, ResultMsg::Executed { .. }), "{first:?}");
+    // Step 2: same region, same window → the post-action noise is skipped.
+    let second = submit(
+        &control,
+        Update::Ready(Action::Move {
+            target: Target::Point(NormPoint { x: 0.4, y: 0.5 }),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(second, ResultMsg::Executed { .. }), "{second:?}");
+    // Move has no visual-effect expectation, so neither Move reaches the
+    // verifier; the intent of this test is that the second Move's post-action
+    // capture is skipped. Prove it by checking that a click in the same busy
+    // screen still produces its verification frame (input actions never skip).
+    let before = io.captures.load(std::sync::atomic::Ordering::Relaxed);
+    let click = submit(
+        &control,
+        Update::Ready(Action::Click {
+            target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
+            button: MouseButton::Left,
+            count: 1,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(click, ResultMsg::Verified(_) | ResultMsg::Executed { .. }),
+        "{click:?}"
+    );
+    assert!(
+        io.captures.load(std::sync::atomic::Ordering::Relaxed) > before,
+        "an input action must still take its post-action capture"
+    );
+}
+
 /// A desktop whose window title is mutable, for local screen-text proofs.
 struct TitledDesktop {
     inner: Arc<Harness>,

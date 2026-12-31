@@ -6,6 +6,32 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.25 — 2026-12-31
+
+P0 四项落地：语义文本等待（`wait_for` / `wait_gone`）、帧去重、本地表证明谓词、帧泵默认开启 + 忙屏跳过。全部在 `[control]` 下可单开关关闭。
+
+### P0-1 语义文本等待（`wait_text`，默认 true）
+- `WaitOn` 新增 `WaitFor(String)` / `WaitGone(String)`，`wait` 工具 `for` 枚举扩到 `wait_for` / `wait_gone` 并新增 `text` 字段（1–80 字符、无控制字符）；`wait {for:"wait_for", text, max_ms}` 在文本出现时立即结束，`wait_gone` 在文本消失时结束，条件不满足时按 `max_ms` 超时返回。
+- 判定完全本地、不调模型：活跃窗口标题 / app 名（来自抓帧），macOS 另读焦点纯文本控件的 `AXValue`（`desktop::focused_text_value`，secure field / secure input / 非可信 AX 一律 None）；每次探测抓新帧只读文本，不发送、不入模型请求。无文本证据时按超时返回 `Executed`，不阻塞。
+- 开关关闭时 `Owner` 对两个新条件返回明确失败消息。`gate.rs` 摘要文案、`src/models/verify` 单测补齐。
+
+### P0-4 帧去重（`frame_dedup`，默认 true）
+- `HttpEpoch` 记录本 epoch 最后一次真正附图的帧指纹（`FrameSignature::digest` + 尺寸 + scene revision）：同指纹的后续帧不再 `attach_image`，改为追加 `[screen unchanged since the previous screenshot; the image above still applies]` 注记，旧图保留在历史中；新帧附图时替换旧图，请求始终只带一张图。
+- 仅在保留式 chat 协议（`C::CHAT`：openai-chat / deepseek-chat / anthropic / ollama）启用；stateless 协议（openai-responses / gemini-http）仍每帧上传。同帧复用的帧不计 `images_sent`。`routing.rs` 把 `[control] frame_dedup` 传给 chat 客户端。
+
+### P0-2 本地表证明谓词（`local_proof`，默认 true）
+- `OsPredicate` 新增 `ScreenTextContains { text }` 与 `FocusedTextMatches { expected_digest }`；`verify::evaluate` 本地判定：窗口标题 / app / 焦点控件值命中 → `Confirmed`，未命中或无证据 → `Uncertain`（**绝不 `Contradicted`**，避免把正常路径变重试）；两个谓词都只本地使用，不序列化进远端校验请求。
+- `work.rs`：`SemanticAction.expected_effect` 中首个引号片段（`"` / `“ ”` / `「 」` / 反引号 / `‘ ’`，2–80 字符）→ `ScreenTextContains`；`Action::Text` 在聚焦值可读时用「先前值 + 键入文本」摘要做 `FocusedTextMatches`，确认则直接 `Verified` 不发远端；不可读或未确认则保持原 `Executed` 路径。`models::text_digest`（xxh3_64）。
+
+### P0-3 帧泵默认开启 + 忙屏跳过（`busy_skip`，默认 true）
+- `FrameStream` 默认值 `Off → Auto`：Running 时后台 250ms 采样（`observe_passive`），`settle` / `wait on screen` 的事件唤醒默认生效；`frame_stream = "off"` 仍可回退。
+- 忙屏跳过：`Work` 记录上一次「仅像素变化」的外扩 24px 区域与窗口身份（`busy_region/busy_window`，Owner 跨步保存）；`after()` 对非输入动作（move / scroll / wait / inspect）判定：变化区域 ⊂ 已知区域 且窗口 id+title 相同 → 视为噪声，跳过远端校验并记 `frames_skipped_busy`，该步返回 `Executed`；输入动作（click / drag / key / text）永不跳过；focus/title/geometry 变化清除持忙状态。`after()` 同一步骤二次调用复用同一帧（`after_done`）。
+- `UsageRecord/UsageSummary.frames_skipped_busy` + TUI usage 行「忙屏跳过」；i18n 新键 `UsageFramesSkippedBusy`（`MsgKey::ALL` 456→457）。
+
+### 测试（全量 `cargo test` 通过，`cargo fmt --check` 干净）
+- 新增：`brain::tools::tests::wait_for_and_task_tools_parse_into_their_actions` 扩展 `wait_for/wait_gone` 与非法输入；`control::work::local_proof_tests` 3 项；`control_suite::wait_for_ends_as_soon_as_the_text_appears`、`wait_gone_ends_when_the_text_is_not_on_screen`、`a_quoted_expectation_confirms_from_the_local_window_title`、`a_self_changing_region_lets_a_move_step_skip_verification`；`models_brain_suite::an_unchanged_screen_is_not_attached_again_in_a_chat_epoch`。
+- 受影响的旧断言（依赖固定轮询或固定计数）按新默认改配置而非改断言：`sensory_fluidity_suite::slow_warmup_does_not_evict_initial_observation` 与 `verify_settle_suite::an_unchanged_frame_waits_a_second_settle_window` 固定 `frame_stream = false`。
+
 ## v0.7.24 — 2026-12-31
 
 控制台打印输入内容：终端控制台把每次被接受的**语音输入**与**文字输入**都直接显示出来，带 `[语音]` / `[文字]` 标记。

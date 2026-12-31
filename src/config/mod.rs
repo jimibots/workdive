@@ -451,11 +451,12 @@ pub struct ControlSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrameStream {
-    /// Sample the screen in the background while a session is Running.
-    Auto,
-    /// Kept as the shipped default until the sampler has had shadow runs:
-    /// the owner captures exactly as before.
+    /// Sample the screen in the background while a session is Running. Now
+    /// the default: waits wake on a change signal instead of fixed polling.
     #[default]
+    Auto,
+    /// The owner captures exactly as before (fixed polling); the sampler is
+    /// not started.
     Off,
 }
 

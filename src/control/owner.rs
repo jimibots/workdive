@@ -126,6 +126,12 @@ pub(super) struct Owner {
     block: Option<block::BlockRun>,
     /// The last scroll that ran (instant or model), for `again` / `a little more`.
     last_scroll: Option<instant::LastScroll>,
+    /// Busy-screen state carried across steps: the own-changing region seen on
+    /// the previous step and the window identity then; how many verifications
+    /// were skipped as noise.
+    busy_region: Option<Rect>,
+    busy_window: Option<(String, String)>,
+    frames_skipped_busy: u64,
     repeats: gate::RepeatGuard,
     pending: Option<Pending>,
     active_command: Option<ToolCall>,
@@ -276,6 +282,9 @@ impl Owner {
             bytes_avoided: 0,
             block: None,
             last_scroll: None,
+            busy_region: None,
+            busy_window: None,
+            frames_skipped_busy: 0,
             repeats: gate::RepeatGuard::default(),
             pending: None,
             active_command: None,
@@ -1558,6 +1567,13 @@ impl Owner {
                 .client_observation
                 .is_none()
                 .then(|| self.verdicts.clone()),
+            busy_skip: self.config.busy_skip,
+            busy_region: self.busy_region,
+            busy_window: self.busy_window.clone(),
+            frames_skipped_busy: 0,
+            action_may_skip: false,
+            busy_skipped: false,
+            after_done: None,
         }
     }
 

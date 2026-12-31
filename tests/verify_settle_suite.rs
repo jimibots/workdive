@@ -104,9 +104,12 @@ async fn an_unchanged_frame_waits_a_second_settle_window() {
         },
         ..Default::default()
     });
+    // The settle windows are the fixed polling path; pin the background
+    // sampler off so a change signal cannot end the wait early.
     let control = start_control(
         ControlConfig {
             pacing: ActionPacing::Standard,
+            frame_stream: false,
             ..config()
         },
         io.clone(),

@@ -236,7 +236,7 @@ class ChatClient(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
-        const val USER_AGENT = "workdive/0.7.24-android"
+        const val USER_AGENT = "workdive/0.7.25-android"
 
         fun defaultHttp(proxyUrl: String?): OkHttpClient {
             val builder = OkHttpClient.Builder()

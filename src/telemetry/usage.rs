@@ -69,6 +69,9 @@ pub struct UsageRecord {
     pub audio_output_tokens: u64,
     pub images_sent: u64,
     pub frames_skipped: u64,
+    /// Post-action verifications skipped because the only change was pixel
+    /// noise inside a region that was already changing on its own.
+    pub frames_skipped_busy: u64,
     pub decider_calls_saved: u64,
     pub bytes_avoided: u64,
     pub retries: u64,
@@ -175,6 +178,7 @@ pub struct UsageSummary {
     pub audio_output_tokens: u64,
     pub images_sent: u64,
     pub frames_skipped: u64,
+    pub frames_skipped_busy: u64,
     pub decider_calls_saved: u64,
     pub bytes_avoided: u64,
     pub known_micro_usd: u64,
@@ -221,6 +225,9 @@ impl UsageSummary {
                 .saturating_add(r.audio_output_tokens);
             totals.images_sent = totals.images_sent.saturating_add(r.images_sent);
             totals.frames_skipped = totals.frames_skipped.saturating_add(r.frames_skipped);
+            totals.frames_skipped_busy = totals
+                .frames_skipped_busy
+                .saturating_add(r.frames_skipped_busy);
             totals.decider_calls_saved = totals
                 .decider_calls_saved
                 .saturating_add(r.decider_calls_saved);

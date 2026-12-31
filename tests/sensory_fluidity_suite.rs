@@ -750,8 +750,12 @@ impl Motor for WarmupDelayMotor {
 #[tokio::test(start_paused = true)]
 async fn slow_warmup_does_not_evict_initial_observation() {
     let io = harness(vec![]);
+    // This test counts desktop captures; pin the background sampler off so a
+    // Running turn cannot add its own samples to that count.
+    let mut cfg = support::config();
+    cfg.frame_stream = false;
     let control = start_control(
-        support::config(),
+        cfg,
         io.clone(),
         io.clone(),
         Some(io.clone()),

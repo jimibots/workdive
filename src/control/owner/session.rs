@@ -585,9 +585,11 @@ impl Owner {
         let delta = self.usage_delta();
         let bytes_avoided = std::mem::take(&mut self.bytes_avoided);
         let decider_calls_saved = std::mem::take(&mut self.decider_calls_saved);
+        let frames_skipped_busy = std::mem::take(&mut self.frames_skipped_busy);
         let has_usage = delta != crate::models::brain::Usage::default()
             || bytes_avoided != 0
-            || decider_calls_saved != 0;
+            || decider_calls_saved != 0
+            || frames_skipped_busy != 0;
         if (turn.is_some() || has_usage)
             && let Some((sink, provider, model)) = self.runtime.telemetry.clone()
         {
@@ -601,7 +603,7 @@ impl Owner {
             let finished = Instant::now();
             tokio::task::spawn_blocking(move || {
                 if has_usage {
-                    let record = crate::telemetry::UsageRecord::from_brain_usage(
+                    let mut record = crate::telemetry::UsageRecord::from_brain_usage(
                         timestamp_ms,
                         "brain",
                         provider,
@@ -610,6 +612,7 @@ impl Owner {
                         bytes_avoided,
                         decider_calls_saved,
                     );
+                    record.frames_skipped_busy = frames_skipped_busy;
                     if let Err(error) = sink.record(crate::telemetry::TelemetryEvent::Usage(record))
                     {
                         tracing::warn!(%error, "Failed to record usage telemetry");
@@ -648,6 +651,9 @@ impl Owner {
         self.decider_calls_saved += work.decider_calls_saved;
         self.block_focus = work.focus_editable;
         self.last_scroll = work.last_scroll;
+        self.busy_region = work.busy_region;
+        self.busy_window = work.busy_window.clone();
+        self.frames_skipped_busy += work.frames_skipped_busy;
         if let Some(step) = &mut self.active_step
             && work.location.is_some()
         {

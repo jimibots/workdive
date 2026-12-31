@@ -84,6 +84,24 @@ pub(super) struct Work {
     /// for work that must not consult a prefetched answer (a client-supplied
     /// frame, whose observation id is not the owner's).
     pub verdicts: Option<crate::control::verdict_cache::VerdictCache>,
+    /// Skip the post-action verification when the screen change stays inside
+    /// a region that was already changing on its own and the active window is
+    /// unchanged. Input actions never skip.
+    pub busy_skip: bool,
+    /// The own-changing region from the previous step (padded rectangle) and
+    /// the window identity seen then; carried between steps by the owner.
+    pub busy_region: Option<Rect>,
+    pub busy_window: Option<(String, String)>,
+    /// How many post-action verifications were skipped as busy-screen noise.
+    pub frames_skipped_busy: u64,
+    /// This step's action is one that may skip verification on busy noise
+    /// (move / scroll / wait / inspect — never an input action).
+    pub action_may_skip: bool,
+    /// The current step's post-action frame was classified as busy noise.
+    pub busy_skipped: bool,
+    /// Start time of the receipt whose post-action frame was already taken, so
+    /// a second `after` for the same step reuses it instead of capturing again.
+    pub after_done: Option<tokio::time::Instant>,
 }
 
 /// True when `after` shows no meaningful change from `before` anywhere, the
@@ -204,6 +222,51 @@ fn local_text_proof(expected_effect: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The busiest screen condition: the only change since the action is pixel
+/// noise inside a region that was already changing on its own, and the active
+/// window (id + title) is the same as when that region was recorded. Input
+/// actions never reach this check. Returns true when the post-action
+/// verification can be skipped as noise.
+fn busy_noise(
+    before: &Observation,
+    after: &Observation,
+    region: Option<Rect>,
+    window: Option<&(String, String)>,
+) -> bool {
+    if frame_is_unchanged(before, after) {
+        return false;
+    }
+    let FrameDelta::Pixels(rect) = frame_delta(before, after) else {
+        return false;
+    };
+    let (Some(region), Some((id, title))) = (region, window) else {
+        return false;
+    };
+    let (Some(before_win), Some(after_win)) =
+        (before.active_window.as_ref(), after.active_window.as_ref())
+    else {
+        return false;
+    };
+    before_win.id == after_win.id
+        && before_win.title == after_win.title
+        && after_win.id == *id
+        && after_win.title == *title
+        && rect_within(rect, region)
+}
+
+/// Record the own-changing region the first time a pixel-only change appears:
+/// its padded rectangle and the window identity at that moment.
+fn note_busy_region(before: &Observation, after: &Observation) -> Option<(Rect, (String, String))> {
+    if frame_is_unchanged(before, after) {
+        return None;
+    }
+    let FrameDelta::Pixels(rect) = frame_delta(before, after) else {
+        return None;
+    };
+    let win = after.active_window.as_ref()?;
+    Some((padded(rect, 24), (win.id.clone(), win.title.clone())))
 }
 
 // A sequence of inconclusive tool results must not drive an unbounded
@@ -439,6 +502,13 @@ impl Work {
 
     // A failed refresh after an input cannot leave its original frame current.
     pub async fn after(&mut self, receipt: Receipt) -> Result<Observation, ResultMsg> {
+        // The owner may ask for the post-action frame twice for one step (the
+        // wait path and the generic path); the second ask reuses the frame.
+        if self.after_done == Some(receipt.started_at)
+            && let Some(frame) = self.last.clone()
+        {
+            return Ok(frame);
+        }
         self.last = None;
         // Give the UI a moment to react before sampling it: a window switch or
         // dialog animation is still in flight right after the input lands.
@@ -467,14 +537,44 @@ impl Work {
         {
             self.last = Some(frame);
             self.settle(receipt, VERIFY_SETTLE).await?;
-            self.capture(self.capture_request.clone())
+            let fresh = self
+                .capture(self.capture_request.clone())
                 .await
                 .map_err(|err| ResultMsg::AppliedUnverified {
                     receipt,
                     reason: format!("Action executed. Capture failed: {err}"),
-                })
+                })?;
+            self.after_done = Some(receipt.started_at);
+            Ok(fresh)
         } else {
+            self.note_busy_frame(&frame);
+            self.after_done = Some(receipt.started_at);
             Ok(frame)
+        }
+    }
+
+    /// Classify one post-action frame for the busy-screen skip: a change that
+    /// is only pixel noise inside the region recorded on a previous step, with
+    /// the same window, marks the step skipped; otherwise the region is learned
+    /// or an environment change ends the episode. Input actions never call it.
+    fn note_busy_frame(&mut self, frame: &Observation) {
+        if !self.action_may_skip {
+            return;
+        }
+        let Some(before) = self.before_for_settle.as_ref() else {
+            return;
+        };
+        if busy_noise(before, frame, self.busy_region, self.busy_window.as_ref()) {
+            self.busy_skipped = true;
+            self.frames_skipped_busy += 1;
+            return;
+        }
+        if let Some((region, window)) = note_busy_region(before, frame) {
+            self.busy_region = Some(region);
+            self.busy_window = Some(window);
+        } else if !frame_is_unchanged(before, frame) {
+            self.busy_region = None;
+            self.busy_window = None;
         }
     }
 
@@ -725,8 +825,12 @@ impl Work {
         if self.ctx.cancellation_token.is_cancelled() {
             return Err(ModelError::Cancelled.into());
         }
-        // A new action never reuses the previous action's baseline frame.
+        // A new action never reuses the previous action's baseline frame, and
+        // a busy-screen skip is a per-step decision: start each step clean.
         self.before_for_settle = None;
+        self.action_may_skip = false;
+        self.busy_skipped = false;
+        self.after_done = None;
         if let Update::Ready(Action::Wait(delay)) = update {
             let started_at = Instant::now();
             let until = started_at
@@ -967,6 +1071,17 @@ impl Work {
         let mut grounded = false;
         let mut located_query: Option<String> = None;
         let mut effect = String::new();
+        // Captured before the action match consumes `update`.
+        let busy_skip_eligible = matches!(
+            &update,
+            Update::Ready(
+                Action::Move { .. }
+                    | Action::Scroll { .. }
+                    | Action::Wait(_)
+                    | Action::WaitOn { .. }
+                    | Action::Inspect { .. }
+            )
+        );
         let (receipt, target_roi) = match update {
             Update::SemanticAction {
                 intent,
@@ -1142,8 +1257,8 @@ impl Work {
                                 elapsed: receipt.completed_at.saturating_duration_since(started_at),
                             }));
                         }
-                        // Not confirmed: the owner recaptures as usual.
-                        self.last = None;
+                        // Not confirmed: keep this frame; the owner's own
+                        // `after` in the same step reuses it (after_done).
                     }
                 }
                 (receipt, None)
@@ -1200,15 +1315,22 @@ impl Work {
             }
             _ => return Ok(ResultMsg::Failed("Unsupported action".into())),
         };
+        self.action_may_skip = self.busy_skip && !instant && busy_skip_eligible;
+        let grounding = grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
         if instant || effect.is_empty() {
-            let grounding =
-                grounded.then(|| receipt.started_at.saturating_duration_since(started_at));
             return Ok(executed(receipt, grounding));
         }
         let after = match self.after(receipt).await {
             Ok(frame) => frame,
             Err(failure) => return Ok(failure),
         };
+        // Busy-screen skip: the only post-action change was pixel noise inside
+        // a region that was already changing on its own with the same active
+        // window. No verdict is asked (remote visual skipped); the step
+        // reports Executed rather than a verdict about noise.
+        if self.busy_skipped {
+            return Ok(executed(receipt, grounding));
+        }
         let observation_id = after.observation_id;
         let check = Check {
             target_roi,
