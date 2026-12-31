@@ -522,6 +522,9 @@ pub struct ControlConfig {
     /// Wake post-action and screen waits from a background frame sampler
     /// instead of fixed 150-160 ms polling. `true` keeps the original polling.
     pub frame_stream: bool,
+    /// Pre-check addressability from a stable interim transcript and reuse
+    /// that verdict for the final utterance that repeats it.
+    pub partial_addressability: bool,
     /// Denied app IDs and action classes applied before review.
     pub policy: crate::config::PolicySettings,
     /// Apps whose windows make an observation unsafe to deliver.
@@ -577,6 +580,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             risk_frame_max_age: Duration::from_millis(settings.risk_frame_max_age_ms),
             instant_commands: settings.instant_commands,
             frame_stream: settings.frame_stream == crate::config::FrameStream::Auto,
+            partial_addressability: settings.partial_addressability,
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,

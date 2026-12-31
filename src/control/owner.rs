@@ -1427,6 +1427,9 @@ impl Owner {
             let key = crate::control::verdict_cache::VerdictKey {
                 observation_id,
                 action: crate::control::verdict_cache::digest(update),
+                // A stream preview has no editable-focus evidence; admission
+                // reads it separately and only matches its own key.
+                editable: None,
             };
             let Some(handle) = verdicts.reserve(key) else {
                 return;

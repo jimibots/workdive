@@ -3777,7 +3777,7 @@ dependencies = [
 
 [[package]]
 name = "workdive"
-version = "0.7.18"
+version = "0.7.19"
 dependencies = [
  "base64 0.23.1",
  "bitflags",

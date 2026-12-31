@@ -8118,3 +8118,112 @@ async fn extended_instant_app_and_search_phrases_are_admitted_without_the_model(
     assert!(outcome.is_ok(), "{outcome:?}");
     assert_eq!(brains, 1);
 }
+
+#[tokio::test]
+async fn a_stable_partial_can_precheck_addressability_and_its_verdict_is_reused() {
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::mpsc;
+    use workdive::models::{SpeechEvent::*, decider::*};
+    struct Counting(Arc<AtomicUsize>, mpsc::UnboundedSender<String>);
+    impl Decider for Counting {
+        fn addressability(&self, _: Ctx, _: String) -> Decision<AddressabilityVerdict> {
+            panic!("missing context")
+        }
+        fn addressability_with_context(
+            &self,
+            _: Ctx,
+            text: String,
+            _: Vec<String>,
+        ) -> Decision<AddressabilityVerdict> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let _ = self.1.send(text);
+            Box::pin(async { Ok(AddressabilityVerdict::Command) })
+        }
+        fn verify_frames(&self, ctx: Ctx, input: VerifyFramesInput) -> Decision<Verdict> {
+            NoopDecider.verify_frames(ctx, input)
+        }
+        fn risk_escalation(&self, ctx: Ctx, input: RiskInput) -> Decision<RiskEscalation> {
+            NoopDecider.risk_escalation(ctx, input)
+        }
+        fn rerank_candidates(&self, ctx: Ctx, input: RerankInput) -> Decision<RerankVerdict> {
+            NoopDecider.rerank_candidates(ctx, input)
+        }
+    }
+    async fn run(precheck: bool) -> (usize, Vec<String>, bool) {
+        let recorder = Recorder::listening(false);
+        let io = &recorder.io;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let control = start_control(
+            ControlConfig {
+                partial_addressability: precheck,
+                ..config()
+            },
+            io.clone(),
+            recorder.clone(),
+            Some(io.clone()),
+            ModelBundle {
+                decider: Arc::new(Counting(calls.clone(), tx)),
+                speech: recorder.clone(),
+                brain: io.clone(),
+                motor: io.clone(),
+                verify: io.clone(),
+                capabilities: io.capabilities,
+            },
+        )
+        .await
+        .unwrap();
+        recorder.recognition.push(Ok(SpeechStarted));
+        // The same interim transcript twice: stable and substantial enough to
+        // pre-check; then the final repeats it and appends more words.
+        for _ in 0..3 {
+            recorder
+                .recognition
+                .push(Ok(Partial("open the settings".into())));
+        }
+        recorder
+            .recognition
+            .push(Ok(Final("open the settings app".into())));
+        if precheck {
+            // With the pre-check on, one call is made from the stable interim
+            // and the final reuses that verdict instead of asking again.
+            until_inputs(io, 2).await;
+            let first = timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(first, "open the settings");
+            // A final that arrived slightly later would reuse the hint; no
+            // second decider call has happened for it.
+            let sees_more = rx.try_recv().is_ok();
+            (calls.load(Ordering::SeqCst), vec![first], sees_more)
+        } else {
+            // Off: only the final asks the decider, exactly as before.
+            until_inputs(io, 2).await;
+            let text = timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(text, "open the settings app");
+            (
+                calls.load(Ordering::SeqCst),
+                vec![text],
+                rx.try_recv().is_ok(),
+            )
+        }
+    }
+    // Pre-check on: the stable interim asks once; the final reuses it.
+    let (on_calls, seen, more) = run(true).await;
+    assert!(on_calls >= 1, "stable interim must reach the decider");
+    assert!(
+        !more,
+        "the final must reuse the hint, not ask again: {seen:?}"
+    );
+    // Off (the shipped default): only the final asks.
+    let (off_calls, off_seen, _) = run(false).await;
+    assert_eq!(
+        off_calls, 1,
+        "only the final asks when the pre-check is off"
+    );
+    assert_eq!(off_seen, ["open the settings app"]);
+}

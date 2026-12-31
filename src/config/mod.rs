@@ -434,6 +434,10 @@ pub struct ControlSettings {
     /// `wait on screen` waits as soon as the picture changes. `auto` runs it
     /// only while a session is active; `off` keeps the original polling.
     pub frame_stream: FrameStream,
+    /// Start the addressability check for a stable interim transcript and
+    /// reuse its verdict when the final utterance repeats it. Off by default:
+    /// every final still asks the decider once, as before.
+    pub partial_addressability: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,6 +488,7 @@ impl Default for ControlSettings {
             risk_frame_max_age_ms: 100,
             instant_commands: InstantCommands::default(),
             frame_stream: FrameStream::default(),
+            partial_addressability: false,
         }
     }
 }

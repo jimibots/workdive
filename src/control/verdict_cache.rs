@@ -36,6 +36,11 @@ const MAX_PREFETCHES: usize = 32;
 pub(crate) struct VerdictKey {
     pub observation_id: u64,
     pub action: u64,
+    /// The editable-focus evidence the question was asked with. The risk
+    /// answer for text entry depends on it, so an answer produced with no
+    /// evidence (`None`, as a stream prefetch always has) can never stand in
+    /// for an admission that read `Some(true)` or `Some(false)`.
+    pub editable: Option<bool>,
 }
 
 /// Digest of a normalized `Update`. Uses the wire serialization, so every
@@ -142,6 +147,7 @@ mod tests {
         let key = VerdictKey {
             observation_id: 7,
             action: 42,
+            editable: None,
         };
         // A review answer is never taken from the cache.
         let handle = cache.reserve(key.clone()).unwrap();
@@ -163,10 +169,19 @@ mod tests {
         assert!(!cache.take_allow(&VerdictKey {
             observation_id: 8,
             action: 42,
+            editable: None,
         }));
         assert!(!cache.take_allow(&VerdictKey {
             observation_id: 7,
             action: 43,
+            editable: None,
+        }));
+        // Focus evidence is part of the question: an answer asked without it
+        // never answers an admission that read the field as editable.
+        assert!(!cache.take_allow(&VerdictKey {
+            observation_id: 7,
+            action: 42,
+            editable: Some(true),
         }));
         // A duplicate reservation for the same question is ignored.
         assert!(cache.reserve(key.clone()).is_none());

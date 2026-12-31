@@ -6,6 +6,24 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.19 — 2026-12-31
+
+五项提速方案 **I3 迭代**（收尾）：C-2 语音稳定片段寻址预热（`partial_addressability`，默认 `off`）、D-2 风险预取 key 补上可编辑焦点证据、帧泵类型整理与文档。A v2（帧泵直接供帧）不做：信号版已覆盖收益且不动观察池。
+
+### C-2 稳定语音片段寻址预热（`src/control/owner/dialogue.rs`）
+- `Microphone` 新增 `last_partial / partial_repeats / partial_hint`：同一 interim 文本**连续重复**（`partial_repeats >= 1`）且至少 2 个词、6 个字符时，用 `addressability_with_context` 发一次**预判**，结果经 `oneshot` 写入 `PartialHint`。
+- Final 到达时若 `check_text` 以 hint 文本为**前缀** → 直接等待该 oneshot 的裁定（`Command`/`Uncertain` 放行，`Ignore` 丢弃），不再调 decider；不匹配则丢弃 hint 照旧走 `check_address`。`SpeechEnded`、直达本地命令（`RememberIntent`/`dictation`）与 stale generation 清空 hint。
+- 只影响判定时机，**最终语音仍走原有提交路径**（`record→command→submit→admit`），预判从不触发执行；`partial` 阶段仍不外泄任何动作。
+- 配置 `[control] partial_addressability = false`（默认关闭，行为与 0.7.18 一致；开启后单次稳定 interim 只问 decider 一次）：`docs/configuration.md`、`workdive.example.toml` 已补。测试 `tests/control_suite.rs::a_stable_partial_can_precheck_addressability_and_its_verdict_is_reused`（开：稳定 interim 问一次、final 复用；关：仅 final 问一次）。
+
+### D-2 风险预取 key 补全（`src/control/verdict_cache.rs`、`owner.rs`、`admission.rs`）
+- `VerdictKey` 增加 `editable: Option<bool>`：流式预取在没有焦点证据的情况下提问（`None`），因此**永远不会**回答一个读到了 `Some(true)`/`Some(false)` 的准入判定；`admission.decide` 用当前 `editable` 查缓存。单测覆盖「无证据的 Allow 对 `Some(true)` 不命中」。
+- 仅 `Allow` 可被复用（`take_allow` 消费即删；`Review`/超时/过期一律落回 decider），策略列表、可编辑焦点与强制下限都在查缓存之前执行，缓存只替代可选的 decider 调用。
+
+### 其他
+- `PumpView` 的类型提取为 `PumpChannel` 别名（clippy 无新增）。
+- 版本 0.7.18 → 0.7.19；全量 `cargo test` 通过，`cargo fmt` 干净；I1–I3 三个迭代完成，`frame_stream` / `partial_addressability` 默认关闭，默认行为与 0.7.16 一致。
+
 ## v0.7.18 — 2026-12-31
 
 五项提速方案 **I2 迭代**：A 信号版帧泵（`frame_stream`，默认 `off`）、B 流式 `action_block` 步骤闭合预览（`stream_json`）、C-1/D-2 风险判定预取缓存（`VerdictCache` + 流式预览风险预取）、Responses 适配器补 `take_previews`。继续不动单写者 Owner、16 槽观察池与物理确认三条地基。

@@ -636,6 +636,38 @@ pub(super) struct Microphone {
     pub events: Output<SpeechEvent>,
     onset: SpeechOnset,
     _cancel: tokio_util::sync::DropGuard,
+    /// The previous interim transcript and how many times in a row it repeated.
+    /// A stable interim (word count >= 2, repeated) may be pre-checked for
+    /// addressability.
+    last_partial: String,
+    partial_repeats: u8,
+    /// A pre-checked addressability verdict for an interim transcript that
+    /// has stayed stable. Reused by a final utterance that starts with it.
+    partial_hint: Option<PartialHint>,
+}
+
+/// Whether an interim transcript is stable and substantial enough to justify
+/// an addressability pre-check: the recognizer has repeated it, and it has
+/// at least two words and six characters.
+fn hint_eligible(text: &str) -> bool {
+    text.chars().count() >= 6 && text.split_whitespace().count() >= 2
+}
+
+/// Where the addressability answer for a final utterance comes from.
+enum AddressDecision {
+    /// A pre-check started from a stable interim transcript (oneshot).
+    Hint(tokio::sync::oneshot::Receiver<AddressabilityVerdict>),
+    /// The decider asked for this final utterance, as before.
+    Decider(crate::models::decider::Decision<AddressabilityVerdict>),
+}
+
+/// Addressability pre-check started from a stable interim transcript.
+pub(super) struct PartialHint {
+    pub text: String,
+    /// The pre-check's verdict arrives here. A final utterance that repeats
+    /// the hinted text awaits this instead of asking the decider again; any
+    /// other final discards it.
+    pub verdict: tokio::sync::oneshot::Receiver<AddressabilityVerdict>,
 }
 
 impl Microphone {
@@ -1543,6 +1575,9 @@ impl Owner {
             check: None,
             recent: SessionMemory::default(),
             onset: SpeechOnset::default(),
+            last_partial: String::new(),
+            partial_repeats: 0,
+            partial_hint: None,
             stop,
             events: SPEECH_STOP.sync_scope(signal, || {
                 crate::models::speech::open_controlled(
@@ -1563,12 +1598,73 @@ impl Owner {
             return;
         }
         self.has_partial = !text.is_empty();
-        // Mirror the transcript to any attached console so a headless run still
-        // shows what the microphone heard.
+        // Mirror the transcript to any ancillary console so a headless run
+        // still shows what the microphone heard.
         if !text.is_empty() {
             let _ = self.events.send(SessionEvent::Hearing(text.clone()));
+            self.consider_partial_address(&text);
         }
         self.feedback().send(HudCueKind::Partial(text));
+    }
+
+    /// Addressability pre-check for a stable interim transcript. A recognizer
+    /// that repeats the same partial text has likely heard the whole phrase;
+    /// the decider may then be asked once while the final is still being
+    /// produced. Only a repeated transcript of at least two words and six
+    /// characters qualifies, and only when the feature is enabled. The result
+    /// is reused solely for a final utterance that repeats the hinted text as
+    /// a prefix: anything else is discarded and the normal check runs.
+    fn consider_partial_address(&mut self, text: &str) {
+        if !self.config.partial_addressability {
+            return;
+        }
+        let (repeat, already, recent) = {
+            let Some(mic) = self.speech.as_mut() else {
+                return;
+            };
+            if mic.last_partial == text {
+                mic.partial_repeats = mic.partial_repeats.saturating_add(1);
+            } else {
+                mic.last_partial = text.to_owned();
+                mic.partial_repeats = 0;
+                mic.partial_hint = None;
+            }
+            let already = mic
+                .partial_hint
+                .as_ref()
+                .is_some_and(|hint| hint.text == text);
+            (
+                mic.partial_repeats,
+                already,
+                mic.recent.recent_lines().to_vec(),
+            )
+        };
+        if repeat < 1 || already || !hint_eligible(text) {
+            return;
+        }
+        let token = CancellationToken::new();
+        let mut ctx = self.context(token.clone());
+        ctx.command_origin = Some(CommandOrigin::CommittedSpeech);
+        let decision =
+            self.models
+                .decider
+                .addressability_with_context(ctx.clone(), text.to_owned(), recent);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let deadline = ctx.deadline;
+        // Advisory only: the outcome goes into the channel. A final that does
+        // not repeat this text drops the receiver; the spawned check then
+        // finishes harmlessly.
+        tokio::spawn(async move {
+            if let Ok(Ok(verdict)) = tokio::time::timeout_at(deadline, decision).await {
+                let _ = tx.send(verdict);
+            }
+        });
+        if let Some(mic) = self.speech.as_mut() {
+            mic.partial_hint = Some(PartialHint {
+                text: text.to_owned(),
+                verdict: rx,
+            });
+        }
     }
 
     /// Show the finalized utterance on the HUD as a held transcript: the pill
@@ -1585,26 +1681,51 @@ impl Owner {
         if command_text.trim().is_empty() {
             return;
         }
+        // A stable interim transcript may already have been checked. Reuse
+        // that verdict only when the final utterance starts with the hinted
+        // text; anything else drops the hint and asks the decider as usual.
+        let hint = self
+            .speech
+            .as_mut()
+            .and_then(|mic| mic.partial_hint.take())
+            .filter(|hint| !hint.text.is_empty() && check_text.starts_with(hint.text.as_str()));
         let token = CancellationToken::new();
         let mut ctx = self.context(token.clone());
         ctx.command_origin = Some(CommandOrigin::CommittedSpeech);
         let origin = self.proposal_origin();
-        let mic = self.speech.as_mut().unwrap();
         let deadline = ctx.deadline;
-        let decision = self.models.decider.addressability_with_context(
-            ctx,
-            check_text,
-            mic.recent.recent_lines().to_vec(),
-        );
+        // A matching hint replaces the decider call; without one the question
+        // is asked exactly as before.
+        let decision = match hint {
+            Some(hint) => AddressDecision::Hint(hint.verdict),
+            None => {
+                let mic = self.speech.as_mut().unwrap();
+                AddressDecision::Decider(self.models.decider.addressability_with_context(
+                    ctx,
+                    check_text,
+                    mic.recent.recent_lines().to_vec(),
+                ))
+            }
+        };
+        let mic = self.speech.as_mut().unwrap();
         let cancel = token.drop_guard();
         mic.check = Some(Box::pin(async move {
             let _cancel = cancel;
-            let accepted = matches!(
-                tokio::time::timeout_at(deadline, decision).await,
-                Ok(Ok(
-                    AddressabilityVerdict::Command | AddressabilityVerdict::Uncertain
-                ))
-            );
+            let accepted = match decision {
+                AddressDecision::Hint(rx) => matches!(
+                    tokio::time::timeout_at(deadline, rx)
+                        .await
+                        .ok()
+                        .and_then(Result::ok),
+                    Some(AddressabilityVerdict::Command | AddressabilityVerdict::Uncertain)
+                ),
+                AddressDecision::Decider(future) => matches!(
+                    tokio::time::timeout_at(deadline, future).await,
+                    Ok(Ok(
+                        AddressabilityVerdict::Command | AddressabilityVerdict::Uncertain
+                    ))
+                ),
+            };
             VoiceInput::Decided {
                 origin,
                 text: command_text,
@@ -1775,7 +1896,9 @@ impl Owner {
                 // it for the speaking window and then falls back to Listening.
                 self.hold_transcript(command.clone());
                 if RememberIntent::parse(&command).is_some() || dictation(&command).is_some() {
-                    self.speech.as_mut().unwrap().check = None;
+                    let mic = self.speech.as_mut().unwrap();
+                    mic.check = None;
+                    mic.partial_hint = None;
                     if self.turn_in_flight() {
                         self.queue_voice(command);
                     } else {
@@ -1795,6 +1918,10 @@ impl Owner {
                 let mic = self.speech.as_mut().unwrap();
                 mic.started_in = None;
                 mic.check = None;
+                // A hint is only valid for the utterance that produced it.
+                mic.partial_hint = None;
+                mic.last_partial.clear();
+                mic.partial_repeats = 0;
                 // Keep the utterance visible; the HUD retires it on its hold.
                 return;
             }

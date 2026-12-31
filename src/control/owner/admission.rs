@@ -269,6 +269,7 @@ impl SafetyAdmission {
                 && cache.take_allow(&crate::control::verdict_cache::VerdictKey {
                     observation_id: id,
                     action: crate::control::verdict_cache::digest(update),
+                    editable,
                 })
             {
                 work.decider_calls_saved += 1;

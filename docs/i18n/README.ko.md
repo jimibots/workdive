@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.18"><img alt="Release v0.7.18" src="https://img.shields.io/badge/release-v0.7.18-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.19"><img alt="Release v0.7.19" src="https://img.shields.io/badge/release-v0.7.19-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.18 개요: 데스크톱 에이전트와 Android 앱이 하나의 엔진을 공유" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.19 개요: 데스크톱 에이전트와 Android 앱이 하나의 엔진을 공유" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.18 아키텍처: 데스크톱 런타임과 Android 에이전트 경로" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.19 아키텍처: 데스크톱 런타임과 Android 에이전트 경로" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>위: 데스크톱 에이전트와 Android 앱은 하나의 엔진을 공유합니다(v0.7.18). 아래: 세 개의 신뢰 경계 — 진입점, Confirm 게이트가 있는 로컬 단일 작성자 런타임, 플랫폼 백엔드. Android에서는 접근성 스크린샷이 화면 공유 동의 대화상자를 대신합니다.</sub>
+<sub>위: 데스크톱 에이전트와 Android 앱은 하나의 엔진을 공유합니다(v0.7.19). 아래: 세 개의 신뢰 경계 — 진입점, Confirm 게이트가 있는 로컬 단일 작성자 런타임, 플랫폼 백엔드. Android에서는 접근성 스크린샷이 화면 공유 동의 대화상자를 대신합니다.</sub>
 
 </div>
 
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 공식 사전 빌드 바이너리와 `SHA256SUMS`는 [Gitee Releases](https://gitee.com/jimibot/workdive/releases)에만 공개됩니다. 제3자 다운로드 사이트는 본 프로젝트와 무관하므로 실행 전에 해시를 확인하십시오.
 
 <details>
-<summary>v0.7.18 사전 빌드 아카이브와 첫 실행 안내</summary>
+<summary>v0.7.19 사전 빌드 아카이브와 첫 실행 안내</summary>
 
 | 플랫폼 | 아카이브 | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # 로컬 환경 점검
 | --- | --- | --- | --- | --- | --- |
 | **A. 턴마다 동작 하나**(0.7.2 이전 기본) | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. guarded 블록: 클릭 9회**(단계마다 캡처 + 검증) | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. fast 블록: 문자열 전체 + Enter**(0.7.18) | 1 | **1.25 s** | 2 | 0 | — |
+| **C. fast 블록: 문자열 전체 + Enter**(0.7.19) | 1 | **1.25 s** | 2 | 0 | — |
 | **D. fast 블록: 키 단계 9개**(그래도 마지막에 한 프레임) | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C는 **11.0 s → 1.25 s(약 8.8배)**: 모델 왕복 1회, 식을 한 번에 입력, 시작과 끝에 각각 프레임 1장. B와 비교하면 **28.3 s → 1.25 s(약 22배)** 이며, fast 블록은 단계별 캡처와 클라우드 검증을 건너뛰기 때문입니다.

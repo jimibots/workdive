@@ -166,8 +166,11 @@ impl Drop for FramePump {
 /// created before the pump started still sees it once it starts.
 #[derive(Clone, Default)]
 pub(super) struct PumpView {
-    slot: Arc<Mutex<Option<(watch::Receiver<FrameSignal>, PumpControl)>>>,
+    slot: Arc<Mutex<Option<PumpChannel>>>,
 }
+
+/// The live sampler channel: the signal receiver plus the control half.
+type PumpChannel = (watch::Receiver<FrameSignal>, PumpControl);
 
 impl PumpView {
     fn install(&self, rx: watch::Receiver<FrameSignal>, control: PumpControl) {

@@ -44,6 +44,8 @@ instant_commands = "extended"
 # Background screen sampler ("auto") wakes post-action and wait-on-screen
 # waits as soon as the picture changes; "off" (default) keeps fixed polling.
 frame_stream = "off"
+# Pre-check addressability from a stable interim transcript (off by default).
+partial_addressability = false
 
 # Effects refused before any review even in Standard execution.
 [policy]
