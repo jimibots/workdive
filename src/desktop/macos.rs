@@ -376,6 +376,38 @@ pub(crate) fn text_entry_unknown_focus() -> bool {
     }
 }
 
+/// Whether the system-focused control is a plain text field: an AX text
+/// role (or a known editable control) and not a secure field, with secure
+/// input off and AX trusted. `None` whenever the evidence is missing or
+/// ambiguous, so callers never mistake "unknown" for "editable".
+fn focused_text_editable() -> Option<bool> {
+    const AX_TIMEOUT_SECS: f32 = 0.15;
+    if unsafe { IsSecureEventInputEnabled() != 0 } || unsafe { AXIsProcessTrusted() == 0 } {
+        return None;
+    }
+    unsafe {
+        let system = AXUIElementCreateSystemWide();
+        if system.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(system, AX_TIMEOUT_SECS);
+        let system = OwnedCF(system);
+        let element = system
+            .attribute(c"AXFocusedUIElement")
+            .ok()
+            .flatten()
+            .filter(|v| CFGetTypeID(v.0) == AXUIElementGetTypeID())?;
+        AXUIElementSetMessagingTimeout(element.0, AX_TIMEOUT_SECS);
+        let read = |key: &CStr| element.string(key).ok().flatten();
+        let role = read(c"AXRole")?;
+        let subrole = read(c"AXSubrole");
+        Some(protected::editable_text_role(
+            role.as_str(),
+            subrole.as_deref(),
+        ))
+    }
+}
+
 fn source() -> Result<CGEventSource, DesktopError> {
     check_access()?;
     CGEventSource::new(Source::Private).map_err(event_error)
@@ -520,7 +552,15 @@ impl Driver for MacDesktop {
 
     fn active_window(&self) -> Result<Option<WindowInfo>, DesktopError> {
         let current = self.screens.read().unwrap().clone();
-        Ok(screen::active_window(&current))
+        let mut window = screen::active_window(&current);
+        if let Some(window) = &mut window
+            && window.editable.is_none()
+        {
+            // The active window's title/app comes from Quartz, which does not
+            // know the focused control; the AX focus gives that one fact.
+            window.editable = focused_text_editable();
+        }
+        Ok(window)
     }
 
     /// On-screen window list for `focus_window` ranking. Without it the

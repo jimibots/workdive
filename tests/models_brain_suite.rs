@@ -5803,3 +5803,58 @@ async fn a_streamed_action_block_previews_each_step_as_it_closes() {
             if block.steps().len() == 3
     )));
 }
+
+/// Every OpenAI-protocol request carries a stable `prompt_cache_key` by
+/// default, even with no `[cache]` block: `wd-` + hash of
+/// provider+model+endpoint. An explicit empty key suppresses it, an explicit
+/// value wins. DeepSeek's own protocol is left alone: its context cache is
+/// automatic and needs no routing key.
+#[tokio::test]
+async fn requests_carry_a_stable_generated_prompt_cache_key_unless_cleared() {
+    for adapter in ["openai-compat", "openai-responses"] {
+        let listener = bind().await;
+        let model = brain::build(&profile(&listener, adapter), None).unwrap();
+        let server = tokio::spawn(async move {
+            let mut keys = Vec::new();
+            for _ in 0..2 {
+                let req = Request::read(&listener).await;
+                let body = req.json();
+                keys.push(body["prompt_cache_key"].clone());
+                req.reply_with_inspections("ok", &[]).await;
+            }
+            keys
+        });
+        run(&*model, vec![BrainInput::Text("hi".into())]).await;
+        run(&*model, vec![BrainInput::Text("again".into())]).await;
+        let keys = server.await.unwrap();
+        let key = keys[0].as_str().unwrap_or_default();
+        assert!(key.starts_with("wd-"), "{adapter}: {key:?}");
+        assert_eq!(key.len(), 35, "{adapter}: {key:?}");
+        assert_eq!(
+            keys[0], keys[1],
+            "{adapter}: key must be stable across turns"
+        );
+    }
+
+    // Explicit configured key wins; an explicit empty string turns it off.
+    for (configured, expected) in [
+        (Some("operator-key"), Some(json!("operator-key"))),
+        (Some(""), None),
+    ] {
+        let listener = bind().await;
+        let mut config = profile(&listener, "openai-compat");
+        config.cache = Some(workdive::config::ProviderCacheConfig {
+            prompt_cache_key: configured.map(str::to_owned),
+            ..Default::default()
+        });
+        let model = brain::build(&config, None).unwrap();
+        let server = tokio::spawn(async move {
+            let req = Request::read(&listener).await;
+            let body = req.json();
+            req.reply_with_inspections("ok", &[]).await;
+            body.get("prompt_cache_key").cloned()
+        });
+        run(&*model, vec![BrainInput::Text("hi".into())]).await;
+        assert_eq!(server.await.unwrap(), expected, "configured={configured:?}");
+    }
+}

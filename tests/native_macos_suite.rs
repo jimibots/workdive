@@ -84,6 +84,25 @@ fn protected_input_requires_positive_focus_evidence() {
         assert_eq!(check(false, true, role, invalid), Err(UnknownFocus));
     }
 }
+#[test]
+fn focused_text_editable_only_trusts_plain_text_roles() {
+    use protected::editable_text_role;
+    for role in ["AXTextField", "AXTextArea", "AXComboBox"] {
+        assert!(editable_text_role(role, None), "{role}");
+        assert!(editable_text_role(role, Some("AXSearchField")), "{role}");
+    }
+    // Secure fields, buttons, groups and unknown roles are never editable.
+    for role in ["AXSecureTextField", "AXButton", "AXGroup", "AXWindow", ""] {
+        assert!(!editable_text_role(role, None), "{role}");
+    }
+    // A secure subrole disqualifies an otherwise plain text field.
+    for role in ["AXTextField", "AXTextArea"] {
+        assert!(
+            !editable_text_role(role, Some("AXSecureTextField")),
+            "{role}"
+        );
+    }
+}
 #[path = "../src/desktop/macos/filter.rs"]
 mod filter;
 #[test]

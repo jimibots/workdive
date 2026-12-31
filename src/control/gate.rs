@@ -167,10 +167,76 @@ pub(super) fn local_command(text: &str) -> bool {
     }
 }
 
+/// Undo shell obfuscation for the deny checks only; the typed text is never
+/// rewritten. `$IFS`/`${IFS}` become a space, a backslash-newline continues
+/// the line (kept as a space and, in a second reading, joined), quotes and
+/// carets drop out (`r''m`, `d^el`), and a backslash before any character
+/// goes (`\\rm`, `s\\udo`). Every reading is checked, so an obfuscated form
+/// can only add a deny, never remove one.
+fn unfold_shell(text: &str) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    let mut spaced = String::with_capacity(lower.len());
+    let mut joined = String::with_capacity(lower.len());
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &lower[i..];
+        if rest.starts_with("${ifs}") {
+            spaced.push(' ');
+            joined.push(' ');
+            i += 6;
+            continue;
+        }
+        if rest.starts_with("$ifs") {
+            spaced.push(' ');
+            joined.push(' ');
+            i += 4;
+            continue;
+        }
+        let c = bytes[i];
+        if c == b'\\' {
+            // Backslash-newline is a line continuation: a space when the two
+            // lines are read apart, nothing when the shell joins them.
+            let next = bytes.get(i + 1).copied();
+            if next == Some(b'\n') {
+                spaced.push(' ');
+                i += 2;
+                continue;
+            }
+            if next == Some(b'\r') {
+                spaced.push(' ');
+                i += if bytes.get(i + 2) == Some(&b'\n') {
+                    3
+                } else {
+                    2
+                };
+                continue;
+            }
+            // Any other escaped character keeps the character (the backslash
+            // is dropped), so `\rm` still reads as `rm`.
+            i += 1;
+            continue;
+        }
+        if c == b'\'' || c == b'"' || c == b'^' || c == b'`' {
+            i += 1;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap_or_default();
+        spaced.push(ch);
+        joined.push(ch);
+        i += ch.len_utf8();
+    }
+    vec![lower, spaced, joined]
+}
+
+fn shell_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| !word.is_empty())
+}
+
 fn shell(text: &str) -> bool {
-    text.to_ascii_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
-        .any(|word| {
+    unfold_shell(text).iter().any(|reading| {
+        shell_words(reading).any(|word| {
             matches!(
                 word,
                 "rm" | "rmdir"
@@ -193,6 +259,29 @@ fn shell(text: &str) -> bool {
                     | "grant"
             )
         })
+    })
+}
+
+/// Power and session control: a lock, sleep, log out, restart, shut down or
+/// force quit. These always need the operator's own confirmation, whatever the
+/// risk advice says. Named command words only, so ordinary prose ("sleep",
+/// "halt" inside a variable name) does not trip it.
+fn system_power(text: &str) -> bool {
+    unfold_shell(text).iter().any(|reading| {
+        shell_words(reading).any(|word| {
+            matches!(
+                word,
+                "shutdown"
+                    | "poweroff"
+                    | "reboot"
+                    | "halt"
+                    | "logoff"
+                    | "logout"
+                    | "suspend"
+                    | "sleepnow"
+            )
+        })
+    })
 }
 
 pub(super) fn destructive(label: &str) -> bool {
@@ -340,7 +429,9 @@ pub(super) fn requires_review(update: &Update) -> bool {
                     || (keys.contains(&"alt") && *key == "f4")
             })
         }
-        Update::Ready(Action::Text(text)) => shell(text) || has_control_key(text),
+        Update::Ready(Action::Text(text)) => {
+            shell(text) || system_power(text) || has_control_key(text)
+        }
         Update::Ready(
             Action::Click {
                 target: Target::Query(label),
@@ -350,7 +441,7 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 to: Target::Query(label),
                 ..
             },
-        ) => destructive(label),
+        ) => destructive(label) || system_power(label),
         Update::SemanticAction {
             intent,
             target,
@@ -361,6 +452,8 @@ pub(super) fn requires_review(update: &Update) -> bool {
                 || shell(target)
                 || destructive(target)
                 || destructive(expected_effect)
+                || system_power(intent)
+                || system_power(target)
                 || (intent.eq_ignore_ascii_case("clipboard_paste") && has_control_key(target))
         }
         Update::Block(block) => block
@@ -856,7 +949,9 @@ pub(super) fn high_impact_only(update: &Update) -> bool {
                 || (command && matches!(keys.last(), Some(&"w" | &"q")))
                 || (keys.contains(&"alt") && *keys.last().unwrap_or(&"") == "f4")
         }
-        Update::Ready(Action::Text(text)) => shell(text) || has_control_key(text),
+        Update::Ready(Action::Text(text)) => {
+            shell(text) || system_power(text) || has_control_key(text)
+        }
         Update::Ready(
             Action::Click {
                 target: Target::Query(label),
@@ -866,7 +961,7 @@ pub(super) fn high_impact_only(update: &Update) -> bool {
                 to: Target::Query(label),
                 ..
             },
-        ) => destructive(label),
+        ) => destructive(label) || system_power(label),
         Update::SemanticAction {
             intent,
             target,
@@ -877,6 +972,8 @@ pub(super) fn high_impact_only(update: &Update) -> bool {
                 || shell(target)
                 || destructive(target)
                 || destructive(expected_effect)
+                || system_power(intent)
+                || system_power(target)
         }
         Update::Block(block) => block
             .steps()
@@ -976,5 +1073,63 @@ mod verify_budget_rules {
             target: None,
         })));
         assert!(!counts_for_verify(&Update::Ready(Action::Clear)));
+    }
+}
+
+#[cfg(test)]
+mod shell_unfold_tests {
+    use super::*;
+
+    #[test]
+    fn shell_words_are_read_through_quotes_ifs_escapes_and_line_continuations() {
+        // Plain words still match.
+        for plain in ["rm -rf dir", "sudo dd if=x of=y", "chmod 777 f", "del /s x"] {
+            assert!(shell(plain), "{plain:?}");
+        }
+        // Obfuscated forms that bash would run as a destructive command.
+        for hidden in [
+            "r''m -rf dir",
+            "r\"m\" -rf dir",
+            "\\rm -rf dir",
+            "r\\m -rf dir",
+            "$IFS rm$IFS -rf dir",
+            "rm${IFS}-rf dir",
+            "d^el /s x",
+            "s\\hred file",
+            "r\\\nm -rf dir",
+            "ch\\\nmod 777 f",
+        ] {
+            assert!(shell(hidden), "{hidden:?}");
+        }
+        // Ordinary text stays ordinary.
+        for safe in [
+            "hello world",
+            "form 1040",
+            "perform the check",
+            "the terminal is open",
+            "normalize the report",
+        ] {
+            assert!(!shell(safe), "{safe:?}");
+        }
+    }
+
+    #[test]
+    fn power_and_session_commands_always_need_the_operators_own_review() {
+        for power in [
+            "shutdown -h now",
+            "reboot",
+            "poweroff",
+            "sudo halt",
+            "logoff",
+            "pmset sleepnow",
+            "shut\\\r\ndown -h",
+            // A label naming a session action is a power action too.
+            "Logout button",
+        ] {
+            assert!(system_power(power), "{power:?}");
+        }
+        for safe in ["sleep well", "the hat", "share the file", "the shut door"] {
+            assert!(!system_power(safe), "{safe:?}");
+        }
     }
 }

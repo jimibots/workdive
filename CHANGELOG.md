@@ -6,6 +6,29 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.20 — 2026-12-31
+
+五项提速方案 **I4 迭代**：默认下发 `prompt_cache_key`、shell 展开归一化与系统项硬拒绝、macOS 的 `editable` 焦点证据（文本快路径真正生效）、`wait on screen` 忙屏噪声区域不再拖住稳定判定。
+
+### 默认下发 `prompt_cache_key`（`src/models/exchange/bounded.rs`、`src/models/brain/openai_compat.rs`）
+- 未配置 `[providers.*.cache]` 时，OpenAI 协议（`openai-compat` / `openai-responses` / 兼容网关）请求自动带上稳定的 `prompt_cache_key`：`wd-` + provider/model/endpoint 的 128 位哈希（routed 时再加 role），35 个 ASCII 字符、不含模型名/host/密钥。连续轮次与重启后的会话落在同一前缀缓存分片，与 Freefall 0.5.0 的 `cache hit 0→42.6%` 同一杠杆。
+- 显式配置 `cache.prompt_cache_key = "..."` 照旧优先；显式空串 `""` 表示**关闭**该字段（不写入）。DeepSeek 原生 `deepseek-chat` 协议不加（其上下文缓存自动）。
+- 测试 `tests/models_brain_suite.rs::requests_carry_a_stable_generated_prompt_cache_key_unless_cleared`（三种协议默认带 key 且两轮一致、显式值、空串关闭）；`docs/configuration.md` 新增「Prompt cache routing key」小节。
+
+### shell 展开归一化 + 系统项硬拒绝（`src/control/gate.rs`）
+- `shell()` 改为 `unfold_shell()` 三个读法（原文 / `$IFS`+续行作空格+去引号去 `^` 去反斜杠 / 续行直接连接）逐一匹配，`r''m -rf`、`rm${IFS}-rf`、`d^el`、`s\hred`、`r\<换行>m` 这类绕过全部仍要求确认；普通文本（`form 1040`、`perform`、`normalize`）不误伤。
+- 新增 `system_power()`：`shutdown / poweroff / reboot / halt / logoff / logout / suspend / sleepnow` 作为词出现即要求确认（文本、单击标签、语义动作三处都查），与 `destructive` 同级；`system_power` 也走展开读法（`sh\updown`、`shut\<换行>down`）。单测 `shell_unfold_tests`（展开读法 + 系统项各 2 项）。
+
+### macOS `editable` 焦点证据（`src/desktop/macos.rs`、`protected.rs`）
+- `active_window()` 在 Quartz 窗口信息 `editable == None` 时，用 `AXFocusedUIElement` 的 `AXRole`/`AXSubrole` 补上：仅 `AXTextField / AXTextArea / AXComboBox` 且非 `AXSecureTextField` 为 `Some(true)`；AX 不可信、secure input 开启、无焦点元素或其它角色为 `None`（永不把「未知」当「可编辑」）。
+- 于是 `CompositeDecider` 已有的文本快路径（`editable == Some(true)` 且单行无控制字符 → 跳过远端风险 decider，本地 destructive/shell 检查仍在）在 macOS 上**真正生效**；`protected::editable_text_role` 单测在 `tests/native_macos_suite.rs`。
+- `docs/configuration.md` 补「Text fast path」说明。
+
+### `wait on screen` 噪声区域稳定判定（`src/control/work.rs`）
+- `WaitOn::Screen` 的稳定循环改用 `frame_delta()`：像素变化但**焦点/窗口标题/几何/显示器都没变**只算 `Pixels(rect)`；同一片已变区域（外扩 24px）再次变化即视为噪声（时钟、视频、ticker）不再阻塞稳定计数；出现 `Environment` 变化（窗口/焦点/标题/几何）立即清空掩码、恢复严格判定。
+- `after()` 的二次 settle 判定不变（仍按全屏 unchanged）。
+- 新集成测试 `tests/p1_speed_suite.rs::wait_on_screen_settles_across_a_self_changing_region`（每 40ms 翻转像素的噪声源下 30s 上限等待在 <3s 内返回）；`docs/configuration.md` 补「Screen noise」说明。
+
 ## v0.7.19 — 2026-12-31
 
 五项提速方案 **I3 迭代**（收尾）：C-2 语音稳定片段寻址预热（`partial_addressability`，默认 `off`）、D-2 风险预取 key 补上可编辑焦点证据、帧泵类型整理与文档。A v2（帧泵直接供帧）不做：信号版已覆盖收益且不动观察池。

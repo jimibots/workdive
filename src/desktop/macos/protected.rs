@@ -63,6 +63,16 @@ pub fn evaluate_protected_entry(
     Ok(())
 }
 
+/// Whether a focused control with this AX role is a plain, safe text field:
+/// a text role and not the secure field. Used only as optional focus
+/// evidence for risk advice (`None` when unknown), never as a permission.
+pub fn editable_text_role(role: &str, subrole: Option<&str>) -> bool {
+    const TEXT_ROLES: [&str; 3] = ["AXTextField", "AXTextArea", "AXComboBox"];
+    !role.eq_ignore_ascii_case("AXSecureTextField")
+        && subrole != Some("AXSecureTextField")
+        && TEXT_ROLES.iter().any(|r| r.eq_ignore_ascii_case(role))
+}
+
 /// Evaluate text entry under the configured unknown-focus policy.
 ///
 /// Strict entry (`unknown_text_focus = "block"`, the default) keeps the exact

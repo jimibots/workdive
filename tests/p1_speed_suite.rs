@@ -609,3 +609,47 @@ async fn the_frame_sampler_ends_the_settle_wait_when_the_picture_changes() {
         "the sampler should end the settle wait at the change: with={with_sampler:?} without={without:?}"
     );
 }
+
+/// A region that keeps changing on its own (a clock, a ticker) must not stop
+/// `wait on screen` from settling: after the same area changes alone twice,
+/// further changes confined to it no longer count as a new screen state.
+#[tokio::test]
+async fn wait_on_screen_settles_across_a_self_changing_region() {
+    use std::sync::atomic::Ordering;
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let tick = io.clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_tick = stop.clone();
+    let ticker = tokio::spawn(async move {
+        let mut v = 10u8;
+        while !stop_tick.load(Ordering::Relaxed) {
+            v = v.wrapping_add(31);
+            tick.pixel.store(v, Ordering::Relaxed);
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    });
+    let started = std::time::Instant::now();
+    let env = envelope(&control.status().await.unwrap());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        control.submit(
+            env,
+            Update::Ready(Action::WaitOn {
+                on: workdive::control::WaitOn::Screen,
+                max_ms: 30_000,
+            }),
+        ),
+    )
+    .await
+    .expect("the wait must settle despite the self-changing region")
+    .unwrap();
+    let elapsed = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    ticker.await.unwrap();
+    assert!(matches!(result, ResultMsg::Executed { .. }), "{result:?}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "waited {elapsed:?}: the noise region should not keep the wait open"
+    );
+}

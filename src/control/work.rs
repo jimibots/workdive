@@ -91,6 +91,73 @@ fn frame_is_unchanged(before: &Observation, after: &Observation) -> bool {
     gate.compare_roi(before, after, before.bounds) == RoiComparison::Unchanged
 }
 
+/// What changed between two frames, as the stability wait sees it.
+enum FrameDelta {
+    /// Nothing changed at all (caret blinks count as unchanged).
+    Same,
+    /// Some pixels changed and nothing else: the bounding box of the change.
+    Pixels(crate::desktop::Rect),
+    /// Focus, window title, geometry or monitors changed: a real new state.
+    Environment,
+}
+
+fn frame_delta(before: &Observation, after: &Observation) -> FrameDelta {
+    use crate::frame::{FrameGate, RoiComparison};
+    let mut gate = FrameGate::default();
+    gate.observe(before);
+    gate.mark_sent(before.observation_id);
+    let decision = gate.observe(after);
+    if decision.os_delta.focus_changed
+        || decision.os_delta.title_changed
+        || decision.os_delta.geometry_changed
+    {
+        return FrameDelta::Environment;
+    }
+    if !decision.send_frame {
+        return FrameDelta::Same;
+    }
+    let mut roi_gate = FrameGate::default();
+    if roi_gate.compare_roi(before, after, before.bounds) == RoiComparison::Unchanged {
+        return FrameDelta::Same;
+    }
+    match decision.dirty_rect {
+        Some(rect) => FrameDelta::Pixels(rect),
+        None => FrameDelta::Same,
+    }
+}
+
+/// Grow a rectangle by `margin` pixels on every side.
+fn padded(rect: crate::desktop::Rect, margin: i32) -> crate::desktop::Rect {
+    let x = rect.x.saturating_sub(margin);
+    let y = rect.y.saturating_sub(margin);
+    let right = rect
+        .x
+        .saturating_add_unsigned(rect.width)
+        .saturating_add(margin);
+    let bottom = rect
+        .y
+        .saturating_add_unsigned(rect.height)
+        .saturating_add(margin);
+    crate::desktop::Rect {
+        x,
+        y,
+        width: right.saturating_sub(x).max(0) as u32,
+        height: bottom.saturating_sub(y).max(0) as u32,
+    }
+}
+
+/// Whether `inner` lies entirely inside `outer`.
+fn rect_within(inner: crate::desktop::Rect, outer: crate::desktop::Rect) -> bool {
+    let inner_right = inner.x.saturating_add_unsigned(inner.width);
+    let inner_bottom = inner.y.saturating_add_unsigned(inner.height);
+    let outer_right = outer.x.saturating_add_unsigned(outer.width);
+    let outer_bottom = outer.y.saturating_add_unsigned(outer.height);
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner_right <= outer_right
+        && inner_bottom <= outer_bottom
+}
+
 // A sequence of inconclusive tool results must not drive an unbounded
 // re-plan / re-apply loop, even if the model varies its proposed coordinates.
 #[derive(Default)]
@@ -640,19 +707,45 @@ impl Work {
                     // the cap bound the wait and a change wakes it early.
                     let mut stable = 0u8;
                     let mut previous: Option<Observation> = None;
+                    // A region that is changing on its own (a ticker, a video,
+                    // a clock) must not keep the screen from settling: once the
+                    // same area has changed alone twice in a row without any
+                    // window change, later changes confined to it are noise.
+                    let mut changing: Option<crate::desktop::Rect> = None;
                     let deadline = until;
                     loop {
                         if tokio::time::Instant::now() >= deadline {
                             break;
                         }
                         let frame = self.capture_raw(self.capture_request.clone(), None).await?;
-                        let unchanged = previous.as_ref().is_some_and(|before| {
-                            crate::frame::FrameGate::default().compare_roi(
-                                before,
-                                &frame,
-                                before.bounds,
-                            ) == crate::frame::RoiComparison::Unchanged
-                        });
+                        let delta = previous.as_ref().map(|before| frame_delta(before, &frame));
+                        let unchanged = match delta {
+                            None | Some(FrameDelta::Same) => true,
+                            // A pixel-only change confined to the area that
+                            // was already changing on its own (a ticker, a
+                            // video, a clock): not a new state.
+                            Some(FrameDelta::Pixels(rect)) => {
+                                match changing {
+                                    Some(known) if rect_within(rect, known) => true,
+                                    Some(_) => {
+                                        // A change elsewhere is new content.
+                                        changing = Some(padded(rect, 24));
+                                        false
+                                    }
+                                    None => {
+                                        changing = Some(padded(rect, 24));
+                                        false
+                                    }
+                                }
+                            }
+                            // A window/focus/title change clears the mask.
+                            Some(FrameDelta::Environment) => {
+                                changing = None;
+                                false
+                            }
+                        };
+                        // The first frame is the baseline, never a change.
+                        let unchanged = unchanged && previous.is_some();
                         if unchanged {
                             stable += 1;
                             if stable >= 2 {

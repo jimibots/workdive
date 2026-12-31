@@ -137,7 +137,11 @@ pub(super) fn assistant(reply: &Reply) -> Value {
 }
 
 pub(in crate::models) fn cache(body: &mut Value, config: &crate::config::ProviderCacheConfig) {
-    if let Some(key) = &config.prompt_cache_key {
+    // An empty key is the operator's explicit "do not send one"; a non-empty
+    // key arrives either from the config or generated once per binding.
+    if let Some(key) = &config.prompt_cache_key
+        && !key.is_empty()
+    {
         body["prompt_cache_key"] = json!(key);
     }
     if let Some(slot) = config.id_slot {

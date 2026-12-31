@@ -316,11 +316,28 @@ pub(in crate::models) struct Settings {
     pub model: Option<String>,
     pub motor: MotorMode,
     pub cache: ProviderCacheConfig,
+    /// True when `cache.prompt_cache_key` was generated here rather than
+    /// written by the operator: `routed` then refines it with the provider
+    /// name and role so every binding gets its own stable shard.
+    auto_cache_key: bool,
     vision: Vision,
     timeout_secs: Option<u64>,
     blocks: bool,
     billing: Billing,
     usage: UsageMeter,
+}
+
+/// A stable, opaque KV-cache routing key (at most 35 ASCII chars, zero PII):
+/// `wd-` plus the 128-bit hash of the parts joined by a separator. The same
+/// provider + model + endpoint (and, once routed, role) always maps to the
+/// same key, so consecutive turns and restarted sessions share a cache shard
+/// like Freefall's `prompt_cache_key`, while no model name, host or key ever
+/// appears in the request.
+fn derive_cache_key(parts: &[&str]) -> String {
+    format!(
+        "wd-{:032x}",
+        xxhash_rust::xxh3::xxh3_128(parts.join("\u{1f}").as_bytes())
+    )
 }
 
 type Sessions = Mutex<HashMap<String, Arc<Mutex<Transcript>>>>;
@@ -436,12 +453,24 @@ impl<C: Codec> Client<C> {
         if let Some(edge) = profile.vision_max_edge {
             vision.vision_max_edge = edge;
         }
+        let mut cache = profile.cache.clone().unwrap_or_default();
+        // `None` means "not configured": generate a stable routing key. An
+        // explicit empty string stays as written and suppresses the field.
+        let generated_key = cache.prompt_cache_key.is_none();
+        if generated_key {
+            cache.prompt_cache_key = Some(derive_cache_key(&[
+                &profile.adapter,
+                profile.model_id().as_deref().unwrap_or_default(),
+                profile.endpoint.as_deref().unwrap_or_default(),
+            ]));
+        }
         Ok(Self {
             config: Settings {
                 transport,
                 model: profile.model_id(),
                 motor,
-                cache: profile.cache.clone().unwrap_or_default(),
+                cache,
+                auto_cache_key: generated_key,
                 vision: vision.validate()?,
                 timeout_secs: profile.timeout_secs,
                 blocks: false,
@@ -461,6 +490,14 @@ impl<C: Codec> Client<C> {
             config.model.clone_from(&route.model);
             if let Some(edge) = route.vision_max_edge {
                 config.vision.vision_max_edge = edge;
+            }
+            if config.auto_cache_key {
+                config.cache.prompt_cache_key = Some(derive_cache_key(&[
+                    &route.provider_name,
+                    route.model.as_deref().unwrap_or_default(),
+                    route.endpoint.as_str(),
+                    route.role.as_str(),
+                ]));
             }
         }
         config.billing = billing;
