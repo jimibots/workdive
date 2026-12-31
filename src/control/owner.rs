@@ -21,6 +21,7 @@ mod dialogue;
 use dialogue::{Destination, Dialogue, Microphone, ToolCall, TurnWork, next_work};
 mod feedback;
 pub(super) mod session;
+mod workspace;
 use feedback::ActionFeedback;
 use session::Step;
 pub(super) mod review;
@@ -185,6 +186,10 @@ pub(super) struct Owner {
     /// Editable-focus evidence the current block's first text step read from
     /// the screen; later steps of a fast block reuse it instead of capturing.
     block_focus: Option<bool>,
+    /// Dated workspace session directory for the running task (if enabled).
+    workspace: Option<std::path::PathBuf>,
+    /// Accumulated assistant reply text of the running turn.
+    workspace_reply: String,
     /// Background frame sampler (screen-change signal only). Started on
     /// entering Running when `frame_stream` is on and dropped on leaving.
     pump: Option<pump::FramePump>,
@@ -310,6 +315,8 @@ impl Owner {
             pending_recall: None,
             physical_seq: 0,
             block_focus: None,
+            workspace: None,
+            workspace_reply: String::new(),
             pump: None,
             pump_view: pump::PumpView::default(),
             verdicts: VerdictCache::default(),

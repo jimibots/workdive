@@ -109,6 +109,14 @@ fn cli_app_config(cli: &Cli) -> Result<AppConfig, Error> {
     if let Some(policy) = cli.review_policy {
         config.control.review_policy = policy;
     }
+    // Seed the agent documents into ~/.workdive on first run and layer them
+    // onto the existing system prompt (AGENTS.md / PROMPT.md / skills).
+    if let Err(error) = workdive::agent::seed() {
+        tracing::warn!(%error, "Agent documents were not seeded");
+    }
+    if let Some(docs) = workdive::agent::load() {
+        config.memory.agent = Some(std::sync::Arc::new(docs));
+    }
     Ok(config)
 }
 

@@ -1327,6 +1327,7 @@ async fn live_commits_frame_then_drains_before_replacing_the_prefix() {
             anchors,
             summary: "folded history".into(),
             memory: None,
+            agent: None,
         }),
     })
     .unwrap();

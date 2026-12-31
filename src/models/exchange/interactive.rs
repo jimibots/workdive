@@ -169,6 +169,7 @@ async fn initial_snapshot(ctx: &Ctx) -> Result<EpochSnapshot, ModelError> {
         anchors: Default::default(),
         summary: String::new(),
         memory: history::load_memory(ctx).await?,
+        agent: history::load_agent(ctx),
     })
 }
 
@@ -177,6 +178,13 @@ pub(in crate::models) fn instruction_parts(
     split_summary: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    // The agent documents come first, layered on top of the base instructions.
+    if let Some(agent) = &prefix.agent {
+        let rendered = agent.render();
+        if !rendered.trim().is_empty() {
+            lines.push(rendered);
+        }
+    }
     if prefix.execution_mode == ExecutionMode::Guide {
         lines.push("Guide the user with observations and annotations only.".to_owned());
     }

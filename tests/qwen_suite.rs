@@ -355,6 +355,7 @@ async fn tool_response_completion_cannot_retire_the_follow_up_and_retirement_for
                 anchors,
                 summary: "folded".into(),
                 memory: None,
+                agent: None,
             }),
         })
         .unwrap();

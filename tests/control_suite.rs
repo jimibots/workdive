@@ -8227,3 +8227,126 @@ async fn a_stable_partial_can_precheck_addressability_and_its_verdict_is_reused(
     );
     assert_eq!(off_seen, ["open the settings app"]);
 }
+
+#[tokio::test]
+async fn workspace_records_the_conversation_and_actions_under_a_dated_folder() {
+    // Point the workspace root at a temp dir instead of touching HOME.
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    let io = duplex_harness();
+    let control = start_control(
+        ControlConfig {
+            workspace_root: Some(ws.clone()),
+            ..config()
+        },
+        io.clone(),
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            brain: io.clone(),
+            speech: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    control.command("整理一下这份报告".into()).await.unwrap();
+    until_inputs(&io, 1).await;
+    // A model reply and a desktop action in the same turn.
+    {
+        let (_, brain) = io.brains.lock().unwrap()[0].clone();
+        let status = control.status().await.unwrap();
+        let envelope = envelope(&status);
+        brain
+            .unbounded_send(BrainEvent::TextDelta("好的，开始整理。".into()))
+            .unwrap();
+        brain
+            .unbounded_send(BrainEvent::Update {
+                envelope,
+                update: Update::Ready(Action::Key {
+                    chord: vec!["Ctrl".into(), "s".into()],
+                }),
+            })
+            .unwrap();
+        brain.unbounded_send(BrainEvent::Finished).unwrap();
+    }
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if control.status().await.unwrap().state == SessionState::Listening {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Find the single dated session folder under the configured root.
+    let mut session = None;
+    for year in std::fs::read_dir(&ws).unwrap() {
+        for month in std::fs::read_dir(year.unwrap().path()).unwrap() {
+            for day in std::fs::read_dir(month.unwrap().path()).unwrap() {
+                for leaf in std::fs::read_dir(day.unwrap().path()).unwrap() {
+                    let path = leaf.unwrap().path();
+                    if path.join("session.jsonl").exists() {
+                        session = Some(path);
+                    }
+                }
+            }
+        }
+    }
+    let session = session.expect("a dated workspace session folder exists");
+    let name = session.file_name().unwrap().to_string_lossy().to_string();
+    assert!(
+        name.contains("-整理一下这份报告") || name.contains("-task"),
+        "{name}"
+    );
+    let log = std::fs::read_to_string(session.join("session.jsonl")).unwrap();
+    assert!(
+        log.contains("\"role\":\"user\"") && log.contains("整理一下这份报告"),
+        "{log}"
+    );
+    assert!(log.contains("好的，开始整理。"), "{log}");
+    assert!(log.contains("\"tool\":\"key\""), "{log}");
+    let digest = std::fs::read_to_string(session.join("run.md")).unwrap();
+    assert!(digest.contains("整理一下这份报告"), "{digest}");
+    assert!(digest.contains("**tool** `key`"), "{digest}");
+    assert!(session.join("artifacts").is_dir());
+    control.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn instant_commands_do_not_create_workspace_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    let io = duplex_harness();
+    let control = start_control(
+        ControlConfig {
+            workspace_root: Some(ws.clone()),
+            ..config()
+        },
+        io.clone(),
+        io.clone(),
+        Some(io.clone()),
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            brain: io.clone(),
+            speech: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+    )
+    .await
+    .unwrap();
+    control.command("clear".into()).await.unwrap();
+    control.command("scroll down".into()).await.unwrap();
+    assert!(
+        !ws.exists(),
+        "one-shot instant commands must not create dated folders"
+    );
+    control.stop().await.unwrap();
+}

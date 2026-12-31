@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "name": "calculator-input",
+      "description": "用计算器一次性输入整串算式并读取结果",
+      "source": "builtin",
+      "enabled": false
+    }
+  ]
+}

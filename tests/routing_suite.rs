@@ -1845,6 +1845,7 @@ async fn app_memory_does_not_override_a_disabled_default_session() {
                 revision: MemoryRevision(1),
                 text: "private".into(),
             }),
+            agent: None,
         }),
     };
     let mut session = ctx();

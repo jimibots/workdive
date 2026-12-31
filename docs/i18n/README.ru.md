@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.20"><img alt="Release v0.7.20" src="https://img.shields.io/badge/release-v0.7.20-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.21"><img alt="Release v0.7.21" src="https://img.shields.io/badge/release-v0.7.21-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.20 обзор: настольный агент и приложение Android используют один движок" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.21 обзор: настольный агент и приложение Android используют один движок" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.20 архитектура: пути настольного рантайма и агента Android" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.21 архитектура: пути настольного рантайма и агента Android" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>Сверху: настольный агент и приложение Android используют один движок (v0.7.20). Снизу: три контура доверия — точки входа, локальный рантайм с единственным писателем и шлюзом Confirm, а также платформенные бэкенды; в Android скриншоты через службу доступности заменяют диалог согласия на демонстрацию экрана.</sub>
+<sub>Сверху: настольный агент и приложение Android используют один движок (v0.7.21). Снизу: три контура доверия — точки входа, локальный рантайм с единственным писателем и шлюзом Confirm, а также платформенные бэкенды; в Android скриншоты через службу доступности заменяют диалог согласия на демонстрацию экрана.</sub>
 
 </div>
 
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 Официальные готовые бинарники и `SHA256SUMS` публикуются только в [Gitee Releases](https://gitee.com/jimibot/workdive/releases); сторонние сайты не аффилированы, поэтому проверяйте хэши перед запуском.
 
 <details>
-<summary>Готовые архивы v0.7.20 и заметки первого запуска</summary>
+<summary>Готовые архивы v0.7.21 и заметки первого запуска</summary>
 
 | Платформа | Архив | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # проверка локальной сре
 | --- | --- | --- | --- | --- | --- |
 | **A. Одно действие на ход** (по умолчанию до 0.7.2) | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. Защищённый блок: 9 кликов** (снимок + проверка на шаг) | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. Быстрый блок: вся строка + Enter** (0.7.20) | 1 | **1.25 s** | 2 | 0 | — |
+| **C. Быстрый блок: вся строка + Enter** (0.7.21) | 1 | **1.25 s** | 2 | 0 | — |
 | **D. Быстрый блок: 9 шагов клавиш** (всё равно один финальный кадр) | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C: **11.0 s → 1.25 s (≈8.8×)**: один обмен с моделью, выражение вводится за раз, один кадр в начале и один в конце; против B это **28.3 s → 1.25 s (≈22×)**, потому что быстрый блок пропускает пошаговые снимки и облачную проверку;

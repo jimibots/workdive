@@ -534,6 +534,9 @@ pub struct ControlConfig {
     pub review_timeout: Duration,
     pub model_timeout: Duration,
     pub capture: CaptureRequest,
+    /// Root for dated workspace session records. `None` uses `~/.workdive/workspace`
+    /// when the home directory is available; tests point this at a temp dir.
+    pub workspace_root: Option<std::path::PathBuf>,
 }
 
 const DOUBLE_ESCAPE_WINDOW: Duration = Duration::from_millis(350);
@@ -590,6 +593,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
                 monitor_id: settings.monitor_id.clone(),
                 ..Default::default()
             },
+            workspace_root: None,
         }
     }
 }

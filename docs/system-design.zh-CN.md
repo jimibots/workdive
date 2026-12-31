@@ -585,6 +585,24 @@ AudioRecord(VOICE_RECOGNITION, 16 kHz, mono, PCM16)   VoiceInput.listen()
 └── memory/                    私有 profile 记忆
 ```
 
+Agent 自身目录（`~/.workdive/`，与配置目录分开；首次运行时把仓库模板复制进来，之后以操作者修改为准）：
+
+```
+~/.workdive/                   (0700)
+├── AGENTS.md                  「在这个项目里怎么工作」——身份/工作方式/边界/记忆/协作/何时用 skill
+├── PROMPT.md                  角色、任务理解、输出格式（结论 → 依据 → 下一步）
+├── TOOLS.md                   工具清单（brain 22 / MCP 6 / 内部角色 / 即时命令），与代码对齐由测试守住
+├── skills/
+│   └── <name>/SKILL.md        front matter: name + description（触发条件），正文为执行步骤
+└── workspace/
+    └── YYYY/MM/DD/HHMM-<短名>/  每次有实际任务建一个（一次性即时命令不建）
+        ├── session.jsonl      对话与动作流水（user / assistant / tool）
+        ├── run.md             可读摘要（由 session.jsonl 重建）
+        └── artifacts/         产物目录
+```
+
+`AGENTS.md` / `PROMPT.md` 在系统提示里叠加到既有参考行之前（不替换原有 memory / 会话摘要），`TOOLS.md` 只发指针（工具 schema 仍随请求下发）。
+
 **配置结构**（`[ui]`、`[recording]`、`[watch]`、`[control].speech_eot` 与 `speech_vad` 为当前需要关注的段落）：
 
 ```toml

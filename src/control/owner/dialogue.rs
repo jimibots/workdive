@@ -720,6 +720,7 @@ impl Owner {
                     .map(|mic| mic.recent.summary())
                     .unwrap_or_default(),
                 memory: Some(snapshot),
+                agent: self.config.memory.agent.clone(),
             }));
             brain.flush_memory();
         } else {
@@ -782,6 +783,11 @@ impl Owner {
             }
             return;
         }
+        // Record the accepted command in this task's dated workspace folder.
+        let workspace_task = instant.is_none();
+        self.workspace_flush_reply();
+        self.workspace_begin(&text, workspace_task);
+        self.workspace_user(&text);
         if let Some(intent) = RememberIntent::parse(&text) {
             let temporary = origin == CommandOrigin::CommittedSpeech
                 && self.voice_grant.is_none()
@@ -1433,6 +1439,7 @@ impl Owner {
                 }
             }
             BrainEvent::TextDelta(text) => {
+                self.workspace_reply_delta(&text);
                 let _ = self.events.send(SessionEvent::Text(text));
             }
         }

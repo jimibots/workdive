@@ -577,6 +577,7 @@ impl Owner {
     }
 
     pub(super) fn finish_command(&mut self) {
+        self.workspace_flush_reply();
         self.release_voice_grant();
         let turn = self.turn.take();
         self.dry_run_steps.clear();
@@ -660,23 +661,38 @@ impl Owner {
         dry_run: bool,
         result: &Result<ResultMsg, ControlError>,
     ) {
-        let turn = self.turn.as_mut().expect("step belongs to an active turn");
-        let offset_ms = turn.started.elapsed().as_millis() as u64;
+        let offset_ms = self
+            .turn
+            .as_ref()
+            .expect("step belongs to an active turn")
+            .started
+            .elapsed()
+            .as_millis() as u64;
         let (display_ref, descriptor) = step
             .location
             .map_or((0, HistoryDescriptor::NonSpatial), |p| {
                 (p.display_ref, p.descriptor)
             });
-        turn.steps.push(HistoryStep {
-            version: HistoryVersion::V1,
-            action: step.action,
-            descriptor,
-            display_ref,
-            offset_ms,
-            disposition: step_disposition(result),
-            confirmed: step.confirmed,
-            dry_run,
-        });
+        let disposition = step_disposition(result);
+        self.workspace_action(
+            super::workspace::action_label(step.action),
+            &format!("{disposition:?}"),
+            step.confirmed,
+        );
+        self.turn
+            .as_mut()
+            .expect("step belongs to an active turn")
+            .steps
+            .push(HistoryStep {
+                version: HistoryVersion::V1,
+                action: step.action,
+                descriptor,
+                display_ref,
+                offset_ms,
+                disposition,
+                confirmed: step.confirmed,
+                dry_run,
+            });
     }
 
     pub(super) fn finalize_active_step(&mut self, result: &Result<ResultMsg, ControlError>) {

@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use std::sync::Arc;
+
 use super::credentials;
 
 super::local_id!(MemoryProfileId);
@@ -19,6 +21,10 @@ pub struct MemoryConfig {
     /// Explicit reload for the opening turn only. Never persist reference data in settings.
     #[serde(skip)]
     pub snapshot: Option<MemorySnapshot>,
+    /// The agent's own documents (AGENTS.md / PROMPT.md / TOOLS.md / skills).
+    /// Loaded from `~/.workdive` at startup; never serialized into config.
+    #[serde(skip)]
+    pub agent: Option<Arc<crate::agent::AgentDocs>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +54,9 @@ pub struct EpochSnapshot {
     pub anchors: crate::models::brain::history::PinnedAnchors,
     pub summary: String,
     pub memory: Option<MemorySnapshot>,
+    /// Layered before the existing instructions: the agent's documents, when
+    /// `~/.workdive` has them. `None` keeps the classic prefix byte-identical.
+    pub agent: Option<Arc<crate::agent::AgentDocs>>,
 }
 
 impl std::fmt::Debug for EpochSnapshot {
@@ -55,6 +64,7 @@ impl std::fmt::Debug for EpochSnapshot {
         f.debug_struct("EpochSnapshot")
             .field("execution_mode", &self.execution_mode)
             .field("memory_revision", &self.memory.as_ref().map(|m| m.revision))
+            .field("agent_docs", &self.agent.is_some())
             .finish_non_exhaustive()
     }
 }

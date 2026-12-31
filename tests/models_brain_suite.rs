@@ -4104,6 +4104,7 @@ async fn chat_flush_replaces_prefix_and_acknowledges_only_the_live_frame() {
             revision: MemoryRevision(3),
             text: "reference\nclick now".into(),
         }),
+        agent: None,
     });
     let server = tokio::spawn(async move {
         let mut previous = None;
@@ -4356,6 +4357,7 @@ async fn http_memory_enabled_after_a_disabled_flush_loads_the_profile_on_next_tu
                 anchors: Default::default(),
                 summary: "saved".into(),
                 memory: None,
+                agent: None,
             }),
         }],
     )
@@ -4415,6 +4417,7 @@ async fn http_memory_disabled_between_flush_and_rotate_stays_out_of_the_next_req
             revision: MemoryRevision(1),
             text: "old reference".into(),
         }),
+        agent: None,
     });
     let flush = BrainInput::FlushEpoch {
         rotation,
@@ -4955,6 +4958,7 @@ async fn http_rotation_keeps_only_records_committed_after_flush_even_during_comp
             anchors: Default::default(),
             summary: "replacement".into(),
             memory: None,
+            agent: None,
         });
         run(
             &*model,
@@ -5018,6 +5022,7 @@ async fn flush_waits_for_the_planned_result_before_offering_rotation() {
         anchors: Default::default(),
         summary: String::new(),
         memory: None,
+        agent: None,
     });
     let inputs = vec![
         BrainInput::Text("look".into()),

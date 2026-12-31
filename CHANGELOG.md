@@ -6,6 +6,37 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.21 — 2026-12-31
+
+把 WorkDive 作为 agent 的「自身说明层」落成文件：`AGENTS.md` / `PROMPT.md` / `TOOLS.md` 三个根文件 + `skills/` 能力包 + `~/.workdive/workspace/` 按日期时间记录的会话工作区。仓库放模板，首次运行复制到 `~/.workdive/`，加载时叠加到既有系统提示之前。
+
+### 三个说明文件（仓库根，随版本发布）
+- `AGENTS.md`：在这个项目里怎么工作——身份、工作方式六条、边界四条、记忆与记录、多线程协作、何时用 skill。
+- `PROMPT.md`：角色、任务理解、输出格式（结论先行 / 依据其次 / 下一步最后）、确认与拒绝、语气。不写工具、不写守则。
+- `TOOLS.md`：工具清单——brain 工具 22 个（`src/models/brain/tools.rs`）、MCP 六个工具（`src/mcp.rs`）、内部角色（speech/decide/motor/verify）、即时命令与听写；含「工具选择速查」。与 `AGENTS.md`/`PROMPT.md` 分工不重叠。
+- `skills/`：`README.md`（目录与 SKILL.md 格式约定）、`manifest.json`（`schema` + 技能索引）、示例 `skills/calculator-input/SKILL.md`（front matter：`name` + `description` 触发条件）。
+
+### 运行时：首次运行种子 + 叠加加载
+- 新增 `src/agent.rs`：`seed()` 首次运行把三个模板复制到 `~/.workdive/` 并建 `skills/`、`workspace/`（已存在文件永不覆盖，操作者的修改为准）；`load()` 读操作者副本，缺失/为空回退模板；`skills_at()` 扫 `~/.workdive/skills/*/SKILL.md` 的 front matter 解析成技能卡；`render()` 把 AGENTS→PROMPT 正文 + 技能卡摘要拼成 system prompt 段。
+- `MemoryConfig.agent`（`#[serde(skip)]`，不落配置）→ `EpochSnapshot.agent`：HTTP 的 `reference_prefix()` 与实时通道的 `instruction_parts()` 把 agent 文档插在既有参考行之前（叠加，不替换）；会话摘要 / memory / anchored 约束等原有内容原样保留，`agent: None` 时前缀逐字节不变。
+- `main.rs::cli_app_config` 启动时 `seed()` + `load()` 后放进 `MemoryConfig.agent`。
+- 提示层：`TOOLS.md` 在 prompt 中只发「文件在哪」的指针，工具 schema 照旧随请求下发，不重复灌全文。
+
+### `~/.workdive/workspace/` 日期目录
+- 路径 `~/.workdive/workspace/YYYY/MM/DD/HHMM-<短名>/`：`session.jsonl`（对话与动作流水：`user`/`assistant`/`tool`）、`run.md`（可读摘要）、`artifacts/`（产物目录）。同一分钟重名加 `-2`、`-3`。
+- `topic_slug`：取用户首句前 12 个字符，空白与非字母数字压成 `-`；空则 `task`。
+- `Owner` 在命令校验通过后 `workspace_begin` + `workspace_user`；`TextDelta` 进回复缓冲、`finish_command` 时落 `assistant`；每步动作在 `push_history_step` 记 `tool`/action/disposition；`Workspace::append` 后刷新 `run.md`。
+- **一次性即时命令（`clear`、`scroll down`、`next tab` 等）不建 workspace 文件夹**，否则每个按键一个目录。
+- `ControlConfig.workspace_root: Option<PathBuf>`：`None` 用 `~/.workdive/workspace`，测试指向临时目录。
+- `Workspace::prune(keep)` 保留最新 N 个会话（`MAX_SESSIONS = 200`）。
+
+### 测试
+- `src/agent.rs` 单测 7 项：种子只建一次且不覆盖、缺失回退模板、读取操作者副本与技能卡、`session_dir` 本地日期时间与重名不冲突、`topic_slug` 规则、`append` 写 `session.jsonl` 并刷新 `run.md`、`prune` 留最新。
+- `tests/agent_docs_suite.rs` 4 项：`TOOLS.md` 覆盖每个 brain 工具名（从 `declarations` 源码解析）、覆盖六个 MCP 工具、模板存在且与编译进去的常量一致、每个 `skills/*/SKILL.md` 有合法 front matter 且 `name` 等于目录名。
+- `tests/contracts_suite.rs` 加 `agent_documents_layer_onto_the_reference_prefix_without_replacing_it`；`tests/control_suite.rs` 加 `workspace_records_the_conversation_and_actions_under_a_dated_folder`、`instant_commands_do_not_create_workspace_sessions`。
+- 依赖：`Cargo.toml` 加 `chrono 0.4`（`default-features = false`, `features = ["clock","std"]`），用于本地日期时间目录；锁文件新增 `chrono` / `iana-time-zone` / `windows-core 0.59` 等。
+- 全量 `cargo test` 通过；`cargo fmt` 通过；版本 0.7.20 → 0.7.21（全仓含七份 README）。
+
 ## v0.7.20 — 2026-12-31
 
 五项提速方案 **I4 迭代**：默认下发 `prompt_cache_key`、shell 展开归一化与系统项硬拒绝、macOS 的 `editable` 焦点证据（文本快路径真正生效）、`wait on screen` 忙屏噪声区域不再拖住稳定判定。

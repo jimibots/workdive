@@ -1866,6 +1866,7 @@ async fn brain_context_and_epoch_replacement_keep_the_selected_memory_profile() 
                 revision: MemoryRevision(8),
                 text: "profile-only".into(),
             }),
+            agent: None,
         };
         let flush = BrainInput::FlushEpoch {
             rotation: EpochRotation {
@@ -2167,4 +2168,59 @@ fn submission_outcome_round_trips_over_json_and_msgpack() {
             outcome
         );
     }
+}
+
+#[test]
+fn agent_documents_layer_onto_the_reference_prefix_without_replacing_it() {
+    use workdive::{
+        agent::{AgentDocs, SkillCard},
+        config::{EpochSnapshot, MemoryRevision, MemorySnapshot},
+        control::ExecutionMode,
+        models::brain::history::PinnedAnchors,
+    };
+    let base = EpochSnapshot {
+        execution_mode: ExecutionMode::Standard,
+        anchors: PinnedAnchors::default(),
+        summary: String::new(),
+        memory: Some(MemorySnapshot {
+            profile: Default::default(),
+            revision: MemoryRevision(1),
+            text: "profile note".into(),
+        }),
+        agent: None,
+    };
+    let without = base.reference_prefix();
+    assert!(without.contains("profile note"));
+    assert!(!without.contains("AGENTS.md"));
+
+    let layered = EpochSnapshot {
+        agent: Some(std::sync::Arc::new(AgentDocs {
+            agents: "work rules".into(),
+            prompt: "answer briefly".into(),
+            tools: "tool list".into(),
+            skills: vec![SkillCard {
+                name: "calc".into(),
+                description: "calculator".into(),
+                path: Default::default(),
+            }],
+        })),
+        ..base
+    };
+    let with = layered.reference_prefix();
+    // Layered on top: the classic reference lines survive unchanged.
+    assert!(with.contains("profile note"), "{with}");
+    assert!(
+        with.contains("# AGENTS.md") && with.contains("work rules"),
+        "{with}"
+    );
+    assert!(
+        with.contains("# PROMPT.md") && with.contains("answer briefly"),
+        "{with}"
+    );
+    assert!(with.contains("- calc: calculator"), "{with}");
+    assert!(with.contains("TOOLS.md"), "{with}");
+    // Added before the existing lines, not appended after them.
+    let agent_at = with.find("# AGENTS.md").unwrap();
+    let memory_at = with.find("profile note").unwrap();
+    assert!(agent_at < memory_at, "agent docs must lead the prefix");
 }
