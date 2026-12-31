@@ -4680,6 +4680,10 @@ async fn instant_commands_use_the_desktop_and_leave_brain_for_other_prompts() {
     assert_eq!(io.microphones.lock().unwrap().len(), 1);
     assert!(matches!(io.applied.lock().unwrap().as_slice(),
         [(_, Primitive::Scroll { target, delta: -5 })] if *target == NormPoint { x: 0.5, y: 0.5 }));
+    // The accepted input is mirrored before the state changes.
+    assert!(
+        matches!(timeout(Duration::from_secs(2), events.recv()).await.unwrap(), Ok(SessionEvent::Input(_, text)) if text == "scroll down 5")
+    );
     for expected in [SessionState::Running, SessionState::Listening] {
         assert!(
             matches!(timeout(Duration::from_secs(2), events.recv()).await.unwrap(), Ok(SessionEvent::State(state)) if state == expected)
@@ -8365,6 +8369,7 @@ async fn typed_and_spoken_commands_are_logged_with_their_source_and_cleared() {
             ..config()
         })
         .await;
+    let mut events = control.events().await.unwrap();
     // A typed command (HUD local text).
     control.command("打开计算器".into()).await.unwrap();
     tokio::task::yield_now().await;
@@ -8372,6 +8377,23 @@ async fn typed_and_spoken_commands_are_logged_with_their_source_and_cleared() {
     let _ = control
         .command_with_origin(CommandOrigin::CommittedSpeech, "scroll down".into())
         .await;
+    // Both inputs are also mirrored as console events with their source tag.
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let SessionEvent::Input(source, text) = event {
+            seen.push((source, text));
+        }
+    }
+    assert!(
+        seen.iter()
+            .any(|(s, t)| *s == Source::Text && t == "打开计算器"),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|(s, t)| *s == Source::Voice && t == "scroll down"),
+        "{seen:?}"
+    );
     let entries = control.session_log().await.unwrap();
     assert!(
         entries

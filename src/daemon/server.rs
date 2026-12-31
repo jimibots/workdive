@@ -34,6 +34,9 @@ use uuid::Uuid;
 mod jobs;
 use jobs::Job;
 
+/// How many accepted inputs a console prints above the status line.
+pub const RECENT_INPUTS: usize = 6;
+
 #[derive(Clone)]
 pub struct DaemonServer(Arc<Resident>);
 
@@ -429,6 +432,15 @@ impl DaemonServer {
         let job = self.0.job.lock().await;
         let session = self.0.host.status().await?;
         let grant_owner = session.grant_owner;
+        let recent_inputs = self.control().session_log().await.unwrap_or_default();
+        let recent_inputs = recent_inputs
+            .into_iter()
+            .rev()
+            .take(RECENT_INPUTS)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         Ok(DaemonStatus {
             session,
             grant_owner,
@@ -448,6 +460,7 @@ impl DaemonServer {
                 .voice_device
                 .as_ref()
                 .map_or_else(Default::default, |a| a.voice_device_state()),
+            recent_inputs,
         })
     }
     async fn refresh_panel(&self) {

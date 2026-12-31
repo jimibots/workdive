@@ -1584,6 +1584,15 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Última execução",
             "Последний запуск",
         ],
+        LiveInputs => [
+            "Recent input",
+            "近期输入",
+            "最近の入力",
+            "최근 입력",
+            "Entrada reciente",
+            "Entrada recente",
+            "Недавний ввод",
+        ],
         LiveStale => [
             "Stale",
             "待刷新",
@@ -5414,6 +5423,15 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Ultima ejecucion",
             "Ultima execucao",
             "Posledniy zapusk",
+        ],
+        LiveInputs => [
+            "Recent input",
+            "Jinqi shuru",
+            "Saikin no nyuryoku",
+            "Choegeun imsik",
+            "Entrada reciente",
+            "Entrada recente",
+            "Nedavniy vvod",
         ],
         LiveStale => [
             "Stale",

@@ -5,6 +5,8 @@ use workdive::{
     control::{CommandOutcome, ControlError, ControlHandle, SessionEvent, SessionState},
     daemon::IpcRequest,
     host::{Host, IpcHost},
+    i18n::{I18nCatalog, MsgKey},
+    session_log::{Entry, Source},
     ui_copy::*,
 };
 
@@ -38,6 +40,35 @@ fn show(state: SessionState) {
         SessionState::Terminated => STATUS_TERMINATED,
     };
     note(text);
+}
+
+/// How often an attached console checks the session log for newly accepted
+/// typed or spoken commands to print in the terminal.
+const INPUT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// One printable console line per accepted command, tagged with its source
+/// (`文字` / `语音` and their translations).
+fn source_tag(source: Source) -> &'static str {
+    let catalog = I18nCatalog::detect();
+    match source {
+        Source::Text => catalog.text(MsgKey::SessionLogText),
+        Source::Voice => catalog.text(MsgKey::SessionLogVoice),
+    }
+}
+
+/// One printable console row for a session-log entry with its source tag.
+fn entry_line(entry: &Entry) -> String {
+    let tag = source_tag(entry.source);
+    workdive::session_log::row(entry, tag)
+}
+
+fn transcript_line(source: Source, text: &str) -> String {
+    let tag = source_tag(source);
+    let words: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("[{tag}] {words}")
 }
 
 /// Write to stderr without letting a closed pipe (a parent that stopped
@@ -117,6 +148,11 @@ pub async fn run(
                 SessionEvent::Hearing(transcript) => {
                     note(&format!("🎤 {transcript}"));
                 }
+                // Print every accepted input (typed in the terminal, spoken
+                // into the microphone, or sent over IPC) with its source tag.
+                SessionEvent::Input(source, text) => {
+                    note(&transcript_line(source, &text));
+                }
                 SessionEvent::Error(reason) if !interactive => return Err(reason.into()),
                 SessionEvent::Error(reason) => {
                     note(&reason);
@@ -192,40 +228,83 @@ pub async fn attached(
     let mut lines = console()?;
     let mut first = prompt;
     show(host.status().await?.state);
+    // Print inputs the resident session accepts (typed here or spoken into the
+    // microphone) as they appear in its session log. Existing entries are the
+    // history of an earlier run and are not replayed.
+    let mut seen = host.session_log().await.map(|e| e.len()).unwrap_or(0);
+    let mut tick = tokio::time::interval(INPUT_POLL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        let line = match first.take() {
-            Some(prompt) => prompt,
-            None => match lines.recv().await {
-                Some(line) => line?,
-                None => return Ok(()),
-            },
-        };
-        match line.trim() {
-            "" => continue,
-            "/quit" => return Ok(()),
-            text if text.eq_ignore_ascii_case("quit") => return Ok(()),
-            "/stop" => return Ok(host.stop().await?),
-            "/pause" => host.pause().await?,
-            "/resume" => host.resume().await?,
-            "/reconnect" => return Err("Reconnect the monitor at the resident desktop".into()),
-            _ => match host.command(IpcRequest::Prompt { text: line }).await? {
-                Some(CommandOutcome::Failed) => return Err("Command failed".into()),
-                Some(CommandOutcome::Cancelled | CommandOutcome::Stopped) => {
-                    return Err("Command cancelled".into());
-                }
-                Some(CommandOutcome::Planned) => {
-                    if transcript {
-                        note("Planned");
+        tokio::select! {
+            _ = tick.tick() => {
+                if let Ok(entries) = host.session_log().await {
+                    if entries.len() < seen {
+                        seen = entries.len();
                     }
-                }
-                Some(CommandOutcome::AppliedUnverified) => {
-                    if transcript {
-                        note("Applied without verification");
+                    for entry in entries.iter().skip(seen) {
+                        note(&entry_line(entry));
                     }
+                    seen = entries.len();
                 }
-                Some(CommandOutcome::Completed) | None => {}
-            },
+                continue;
+            }
+            line = async {
+                match first.take() {
+                    Some(prompt) => Some(Ok(prompt)),
+                    None => lines.recv().await,
+                }
+            } => {
+                let Some(line) = line else { return Ok(()) };
+                let line = line?;
+                if matches!(handle_attached(host, line, transcript).await?, Attached::Quit) {
+                    return Ok(());
+                }
+            }
         }
-        show(host.status().await?.state);
     }
+}
+
+/// What one typed line at an attached console asks the loop to do next.
+enum Attached {
+    KeepGoing,
+    Quit,
+}
+
+/// One line typed at an attached console: slash controls act on the resident
+/// session, anything else is submitted as a prompt.
+async fn handle_attached(
+    host: &IpcHost,
+    line: String,
+    transcript: bool,
+) -> Result<Attached, Error> {
+    match line.trim() {
+        "/quit" => return Ok(Attached::Quit),
+        text if text.eq_ignore_ascii_case("quit") => return Ok(Attached::Quit),
+        "/stop" => host.stop().await?,
+        "/pause" => host.pause().await?,
+        "/resume" => host.resume().await?,
+        "/reconnect" => {
+            return Err("Reconnect the monitor at the resident desktop".into());
+        }
+        "" => return Ok(Attached::KeepGoing),
+        _ => match host.command(IpcRequest::Prompt { text: line }).await? {
+            Some(CommandOutcome::Failed) => return Err("Command failed".into()),
+            Some(CommandOutcome::Cancelled | CommandOutcome::Stopped) => {
+                return Err("Command cancelled".into());
+            }
+            Some(CommandOutcome::Planned) => {
+                if transcript {
+                    note("Planned");
+                }
+            }
+            Some(CommandOutcome::AppliedUnverified) => {
+                if transcript {
+                    note("Applied without verification");
+                }
+            }
+            Some(CommandOutcome::Completed) | None => {}
+        },
+    }
+    show(host.status().await?.state);
+    Ok(Attached::KeepGoing)
 }

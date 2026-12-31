@@ -790,15 +790,7 @@ impl Owner {
         self.workspace_user(&text);
         // Log the accepted command for the panel's Session log sheet: spoken
         // input is tagged `voice`, everything else `text`.
-        let source = if origin == CommandOrigin::CommittedSpeech {
-            crate::session_log::Source::Voice
-        } else {
-            crate::session_log::Source::Text
-        };
-        self.session_log.record(source, &text);
-        if self.runtime.handle_panel_locally {
-            self.refresh_local_panel();
-        }
+        self.record_input(origin, &text);
         if let Some(intent) = RememberIntent::parse(&text) {
             let temporary = origin == CommandOrigin::CommittedSpeech
                 && self.voice_grant.is_none()
@@ -889,6 +881,29 @@ impl Owner {
         };
         self.hud_command = Some(Arc::from(text));
         self.submit_instant(update, instant_browser, reply).await;
+    }
+
+    /// Log an accepted command for the panel's Session log sheet and mirror it
+    /// to terminals that print what was said or typed. Spoken input is tagged
+    /// `voice`, everything else `text`.
+    pub(super) fn record_input(&mut self, origin: CommandOrigin, text: &str) {
+        let source = if origin == CommandOrigin::CommittedSpeech {
+            crate::session_log::Source::Voice
+        } else {
+            crate::session_log::Source::Text
+        };
+        self.session_log.record(source, text);
+        // Mirror the accepted input to terminals that print what was said or
+        // typed (`workdive run`, attached consoles). An identifier-only origin
+        // has no command text to print.
+        if let Some(text) = (!text.trim().is_empty()).then_some(text) {
+            let _ = self
+                .events
+                .send(SessionEvent::Input(source, text.to_owned()));
+        }
+        if self.runtime.handle_panel_locally {
+            self.refresh_local_panel();
+        }
     }
 
     pub(super) async fn submit_instant(
@@ -1838,6 +1853,7 @@ impl Owner {
                     self.command_acted = false;
                     self.command_origin = Some(CommandOrigin::CommittedSpeech);
                     self.status.state = Running;
+                    self.record_input(CommandOrigin::CommittedSpeech, &text);
                     self.prepare_brain(BrainInput::Text(text), None);
                 }
                 return;

@@ -42,6 +42,18 @@ impl Entry {
     }
 }
 
+/// One printable console row for an entry: the text with control characters
+/// folded to spaces so a newline cannot break the line. The caller supplies
+/// the localized source tag (`文字` / `语音`, or their translations).
+pub fn row(entry: &Entry, tag: &str) -> String {
+    let words: String = entry
+        .text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("{}  {}  {words}", entry.time_label(), tag.trim())
+}
+
 impl std::fmt::Debug for SessionLog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionLog").finish_non_exhaustive()
@@ -180,6 +192,17 @@ mod tests {
         assert!(reopened.entries().is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(SessionLog::open(Some(path)).entries().is_empty());
+    }
+
+    #[test]
+    fn a_console_row_tags_the_source_and_folds_control_characters() {
+        let entry = Entry {
+            at: "2026-12-31T19:01:02+08:00".into(),
+            source: Source::Voice,
+            text: "open\nSettings".into(),
+        };
+        let row = row(&entry, "语音");
+        assert_eq!(row, "19:01  语音  open Settings");
     }
 
     #[test]

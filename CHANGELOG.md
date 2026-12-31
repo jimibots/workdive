@@ -6,6 +6,29 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.24 — 2026-12-31
+
+控制台打印输入内容：终端控制台把每次被接受的**语音输入**与**文字输入**都直接显示出来，带 `[语音]` / `[文字]` 标记。
+
+### 控制台输出
+- **`workdive run` 终端**：`ControlOwner` 在命令被接受时发送 `SessionEvent::Input(Source, 文本)`（语音直达 Brain 的路径也记录），终端收到即打印 `[语音] …` / `[文字] …`；标签跟随界面语言（七语种，ASCII 回退也有）。
+- **附着到常驻守护进程的控制台**（`workdive run` 命中已有 daemon 时）：每 250 ms 读取 `IpcRequest::SessionLog`，只打印本次会话新增的条目，历史记录不回放；`IpcHost::session_log()` 新增。
+- **TUI 控制台 `1 Live` 视图**：在录制行下新增「近期输入」区块，显示最近 6 条被接受的输入（`HH:MM  文字/语音  原文`，倒序取值后正序展示），数据来自 `DaemonStatus.recent_inputs`（会话日志尾部 6 条，`serde(default)` 兼容旧守护进程）。**需要重启常驻 daemon** 才能看到该字段。
+- 会话日志行统一走 `session_log::row()`：控制字符折成空格防断行；TUI 会先经过 `Ui::safe` 转义。
+
+### 数据与事件
+- `SessionEvent::Input(crate::session_log::Source, String)`（`Source::Text` / `Source::Voice`）。
+- `ControlOwner::record_input(origin, text)`：记录会话日志 + 发出 Input 事件 + 刷新面板；空白文本不发送事件。
+- `DaemonStatus.recent_inputs: Vec<session_log::Entry>`（默认空）；`DaemonServer::RECENT_INPUTS = 6`。
+- i18n 新键 `LiveInputs`（Recent input / 近期输入 / 最近の入力 / 최근 입력 / Entrada reciente / Entrada recente / Недавний ввод），`MsgKey::ALL` 455 → 456。
+
+### 测试
+- `control_suite::typed_and_spoken_commands_are_logged_with_their_source_and_cleared` 增加 Input 事件断言；`instant_commands_use_the_desktop_and_leave_brain_for_other_prompts` 先断言 Input 事件再断言状态。
+- `tui_suite::live_view_prints_recent_typed_and_spoken_input`（七言：标题/时间/原文/来源标签）。
+- `cli_suite::run_console_prints_typed_and_spoken_input`（headless 管线下 stderr 出现输入行）。
+- `session_log::tests::a_console_row_tags_the_source_and_folds_control_characters`。
+- 全量 `cargo test` 通过；`cargo fmt --check` 干净。
+
 ## v0.7.23 — 2026-12-31
 
 面板里的「重置会话」改为「会话记录」：记录每次文字输入与语音转写（分别标记 `文字` / `语音`），可在会话记录页查看并清除；Android 端同步加入。

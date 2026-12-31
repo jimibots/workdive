@@ -108,6 +108,16 @@ impl IpcHost {
         .map_err(|e| HostError::Unavailable(e.to_string()))
     }
 
+    /// The daemon's session log of accepted typed and spoken commands.
+    pub async fn session_log(&self) -> Result<Vec<crate::session_log::Entry>, HostError> {
+        match self.request(IpcRequest::SessionLog).await? {
+            IpcResponse::SessionLog(entries) => Ok(entries),
+            _ => Err(HostError::Unavailable(
+                "Unexpected IPC session log response".into(),
+            )),
+        }
+    }
+
     /// Session controls and older v2 daemons only acknowledge acceptance.
     pub async fn command(&self, request: IpcRequest) -> Result<Option<CommandOutcome>, HostError> {
         if !matches!(

@@ -118,4 +118,8 @@ pub struct DaemonStatus {
     pub watch: crate::daemon::WatchStatus,
     #[serde(default)]
     pub voice_device: crate::audio::VoiceDeviceState,
+    /// The newest accepted typed and spoken commands, oldest first, so a
+    /// console can print the input that reached the session.
+    #[serde(default)]
+    pub recent_inputs: Vec<crate::session_log::Entry>,
 }

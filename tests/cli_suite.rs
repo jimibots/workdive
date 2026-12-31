@@ -2859,3 +2859,50 @@ fn standalone_mcp_discovers_tools_without_model_keys_and_sigint_exits_130() {
     assert_eq!(child.wait().unwrap().code(), Some(130));
     drop(stdin);
 }
+
+/// The direct session console prints accepted input with its source tag:
+/// typed commands as `[文字]`/`[Text]`, spoken ones as `[语音]`/`[Voice]`.
+#[tokio::test]
+async fn run_console_prints_typed_and_spoken_input() {
+    use std::{process::Stdio, time::Duration};
+    use tokio::io::AsyncWriteExt;
+    // The no-brain profile refuses each command, but `remember` is local and
+    // accepted without a model: it is logged and mirrored as an input event.
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    std::fs::write(&path, "version=1\n[routing]\n[memory]\nenabled=true\n").unwrap();
+    let mut command = tokio::process::Command::new(BIN);
+    command
+        .args(["run", "--headless", "--text-only", "--config"])
+        .arg(&path)
+        .env("HOME", home.path())
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("WORKDIVE_SESSION")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"remember console echo\nquit\n")
+        .await
+        .unwrap();
+    drop(stdin);
+    let output = tokio::time::timeout(Duration::from_secs(8), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    // The tag follows the detected interface language (Text / 文字 / ...).
+    assert!(
+        err.contains("remember console echo") && (err.contains("[Text]") || err.contains("[文字]")),
+        "expected the typed input on the console: {err}"
+    );
+}

@@ -187,9 +187,48 @@ fn connected(app: &mut Console, nonce: uuid::Uuid, revision: u64, locale: Locale
         }),
         recording: Default::default(),
         voice_device: Default::default(),
+        recent_inputs: Vec::new(),
     };
     app.receive(&IpcRequest::Status, Ok(IpcResponse::Status(status)))
 }
+/// The Live view prints the accepted inputs the daemon reports: each row
+/// carries the source tag (typed vs spoken), the time and the words.
+#[test]
+fn live_view_prints_recent_typed_and_spoken_input() {
+    use workdive::session_log::{Entry, Source};
+    let (_dir, _path, mut app) = fixture("");
+    connected(&mut app, uuid::Uuid::new_v4(), 1, Locale::ZhCn);
+    let mut data = app.status.clone().unwrap();
+    data.recent_inputs = vec![
+        Entry {
+            at: "2026-12-31T19:01:02+08:00".into(),
+            source: Source::Voice,
+            text: "打开计算器".into(),
+        },
+        Entry {
+            at: "2026-12-31T19:02:03+08:00".into(),
+            source: Source::Text,
+            text: "scroll down".into(),
+        },
+    ];
+    app.receive(&IpcRequest::Status, Ok(IpcResponse::Status(data)));
+    let rendered = draw(&app, 100, 30);
+    let zh = I18nCatalog::new(Locale::ZhCn);
+    assert!(rendered.contains(zh.text(MsgKey::LiveInputs)), "{rendered}");
+    assert!(rendered.contains("19:01"), "{rendered}");
+    assert!(rendered.contains("打开计算器"), "{rendered}");
+    assert!(rendered.contains("19:02"), "{rendered}");
+    assert!(rendered.contains("scroll down"), "{rendered}");
+    assert!(
+        rendered.contains(zh.text(MsgKey::SessionLogVoice)),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(zh.text(MsgKey::SessionLogText)),
+        "{rendered}"
+    );
+}
+
 #[test]
 fn settings_page_shows_the_build_version() {
     let (_dir, _path, mut app) = fixture("");

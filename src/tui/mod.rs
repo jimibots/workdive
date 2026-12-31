@@ -898,6 +898,20 @@ impl Console {
             if let Some(reason) = rec.ui_notice() {
                 page.notice = t(reason).into();
             }
+            // Print what was spoken or typed: the accepted inputs the daemon
+            // reports, oldest first, each tagged with its source.
+            if !status.recent_inputs.is_empty() {
+                body.blank();
+                body.heading(t(K::LiveInputs));
+                for entry in &status.recent_inputs {
+                    let tag = match entry.source {
+                        crate::session_log::Source::Text => t(K::SessionLogText),
+                        crate::session_log::Source::Voice => t(K::SessionLogVoice),
+                    };
+                    let line = crate::session_log::row(entry, tag);
+                    body.push(ui.safe(&line));
+                }
+            }
             body.blank();
             for (k, label) in [
                 if paused {

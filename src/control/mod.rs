@@ -456,6 +456,10 @@ pub enum SessionEvent {
     /// Live speech-recognition transcript, so a terminal can echo what the
     /// microphone heard before the command is submitted.
     Hearing(String),
+    /// An accepted typed or spoken command, so a console can print the input
+    /// that reached the session. `source` tags typed (`Text`) vs microphone
+    /// (`Voice`) input.
+    Input(crate::session_log::Source, String),
     Error(String),
 }
 
