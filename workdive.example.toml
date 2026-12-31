@@ -48,6 +48,8 @@ frame_stream = "off"
 partial_addressability = false
 # Offer wait_for / wait_gone text waits to the model (local, no model call).
 wait_text = true
+# Do not re-upload a frame identical to the last one in the same chat epoch.
+frame_dedup = true
 
 # Effects refused before any review even in Standard execution.
 [policy]

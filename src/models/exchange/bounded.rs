@@ -273,6 +273,11 @@ pub(in crate::models) trait Codec: Clone + Send + Sync + 'static {
         detail: &str,
     ) -> Result<(), ModelError>;
     fn prune_images(&self, turn: &mut [Value]);
+    /// Text a chat protocol can append in place of a repeated image. `None`
+    /// (stateless protocols) means the caller always attaches the image.
+    fn unchanged_screen(&self) -> Option<Value> {
+        None
+    }
     fn answer(&self, call: &Call, result: &Value) -> Value;
     fn answers(&self, items: Vec<Value>) -> Vec<Value> {
         items
@@ -323,6 +328,9 @@ pub(in crate::models) struct Settings {
     vision: Vision,
     timeout_secs: Option<u64>,
     blocks: bool,
+    /// Do not re-attach a frame identical to the last one sent in this chat
+    /// epoch (chat protocols only; stateless protocols must resend pixels).
+    frame_dedup: bool,
     billing: Billing,
     usage: UsageMeter,
 }
@@ -474,6 +482,9 @@ impl<C: Codec> Client<C> {
                 vision: vision.validate()?,
                 timeout_secs: profile.timeout_secs,
                 blocks: false,
+                // Off until the router enables it from `[control] frame_dedup`
+                // (plain `brain::build` clients keep re-sending every frame).
+                frame_dedup: false,
                 billing: Billing::default(),
                 usage: UsageMeter::default(),
             },
@@ -502,6 +513,13 @@ impl<C: Codec> Client<C> {
         }
         config.billing = billing;
         config.blocks = blocks;
+        self
+    }
+
+    /// Turn off re-upload de-duplication for this client (used by tests that
+    /// compare the exact number of image uploads).
+    pub(in crate::models) fn with_frame_dedup(mut self, on: bool) -> Self {
+        self.config.frame_dedup = on;
         self
     }
 
@@ -663,7 +681,12 @@ impl<C: Codec> Client<C> {
                 }
             }
         };
-        if history.epoch.sending_image() {
+        // Without de-duplication the stored turn keeps no image (every next
+        // request attaches its own). With de-duplication the newest image
+        // stays in history so an unchanged screen can re-use it.
+        if history.epoch.sending_image()
+            && !(config.frame_dedup && C::CHAT && history.epoch.uploaded_fresh_image())
+        {
             self.codec.prune_images(&mut turn);
         }
         history.epoch.accepted(events).await?;
@@ -814,11 +837,32 @@ impl<C: Codec> Brain for Client<C> {
                 let mut scene = history.scene;
                 if let Some((o, revision)) = screen.take() {
                     history.epoch.offer(&o, revision, &mut scene);
-                    let vision = &client.config.vision;
-                    let image = media::jpeg(o.frame, vision.vision_max_edge).await?;
-                    client
-                        .codec
-                        .attach_image(&mut turn, image, &vision.image_detail)?;
+                    // A chat epoch that already sent this exact picture (same
+                    // screen signature, size and scene revision) does not
+                    // upload it again: the model is told the screen is
+                    // unchanged and the previous image stays in the turn. A
+                    // stateless protocol must resend pixels, so it never skips.
+                    let dedup = client.config.frame_dedup && C::CHAT;
+                    let repeat = dedup && history.epoch.frame_unchanged(&o, revision);
+                    if repeat {
+                        if let Some(note) = client.codec.unchanged_screen() {
+                            turn.push(note);
+                        }
+                        history.epoch.mark_uploaded(false);
+                    } else {
+                        let vision = &client.config.vision;
+                        let image = media::jpeg(o.frame.clone(), vision.vision_max_edge).await?;
+                        client
+                            .codec
+                            .attach_image(&mut turn, image, &vision.image_detail)?;
+                        history.epoch.note_frame_sent(&o, revision);
+                        history.epoch.mark_uploaded(true);
+                        // The fresh image replaces every older screenshot: the
+                        // request keeps exactly one picture, the newest.
+                        if dedup {
+                            client.codec.prune_images(&mut history.messages);
+                        }
+                    }
                 }
                 client
                     .respond(&ctx, &mut history, turn, scene, &item, &events)

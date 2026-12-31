@@ -16,6 +16,13 @@ use std::sync::{Arc, OnceLock};
 use crate::control::ExecutionMode;
 use serde_json::Value;
 
+/// The perceptual signature digest of an observation frame. Two captures of
+/// an unchanged screen give the same digest even when their observation ids
+/// differ; a one-pixel change moves it.
+pub(in crate::models) fn frame_digest(observation: &Observation) -> u64 {
+    crate::frame::FrameSignature::new(&observation.frame).digest
+}
+
 pub(in crate::models) fn guide_tool(name: &str) -> bool {
     matches!(
         name,
@@ -519,6 +526,14 @@ pub(in crate::models) struct HttpEpoch {
     folded: SessionMemory,
     staged: StagedTurn,
     pub prefix: String,
+    /// The last frame actually attached to a request in this epoch, as
+    /// (screen signature digest, frame width, height, scene revision). A later
+    /// turn whose frame matches all four does not re-upload it in a chat
+    /// epoch; stateless protocols ignore this and resend every frame.
+    last_frame: Option<(u64, u32, u32, u64)>,
+    /// True when this turn attached a fresh image; a re-used frame counts no
+    /// upload and leaves the previous image in the turn.
+    uploaded_image: bool,
 }
 
 impl HttpEpoch {
@@ -565,6 +580,7 @@ impl HttpEpoch {
         self.replacement = None;
         self.flush_watermark = None;
         self.number += 1;
+        self.last_frame = None;
     }
 
     /// Returns true when the caller must discard the retired transcript.
@@ -577,7 +593,9 @@ impl HttpEpoch {
         events: &Events<BrainEvent>,
     ) -> Result<bool, ModelError> {
         // A failed or cancelled upload must never be credited to a later turn.
-        self.delivery = None;
+        if self.delivery.take().is_some() {
+            self.last_frame = None;
+        }
         let mode_changed = self.observed_mode.is_some_and(|m| m != ctx.execution_mode);
         let memory_changed = self
             .observed_memory
@@ -686,9 +704,37 @@ impl HttpEpoch {
         self.delivery.is_some()
     }
 
+    pub fn mark_uploaded(&mut self, uploaded: bool) {
+        self.uploaded_image = uploaded;
+    }
+
+    pub fn uploaded_fresh_image(&self) -> bool {
+        self.uploaded_image
+    }
+
+    /// True when this frame is identical to the last one attached in the same
+    /// epoch: same screen signature, same pixel size, same scene revision.
+    /// The observation id may differ (a fresh capture of an unchanged screen).
+    pub fn frame_unchanged(&self, observation: &Observation, revision: u64) -> bool {
+        let size = observation.frame.dimensions();
+        self.last_frame == Some((frame_digest(observation), size.0, size.1, revision))
+    }
+
+    pub fn note_frame_sent(&mut self, observation: &Observation, revision: u64) {
+        let size = observation.frame.dimensions();
+        self.last_frame = Some((frame_digest(observation), size.0, size.1, revision));
+    }
+
+    /// Forget the last frame: a failed or rejected upload must not suppress
+    /// the next attempt, and a new epoch starts from a clean slate.
+    pub fn forget_frame(&mut self) {
+        self.last_frame = None;
+    }
+
     /// Each retry carries pixels again. Only an accepted turn emits a receipt.
     pub fn count_upload(&self, usage: &UsageMeter) {
-        if self.sending_image() {
+        // A re-used unchanged frame is not an upload: only a fresh image counts.
+        if self.sending_image() && self.uploaded_fresh_image() {
             usage.record_image();
         }
     }

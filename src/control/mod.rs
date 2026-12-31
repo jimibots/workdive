@@ -546,9 +546,6 @@ pub struct ControlConfig {
     /// region that was already changing on its own and the active window is
     /// unchanged (busy-screen skip). Input actions never skip.
     pub busy_skip: bool,
-    /// Do not re-upload a frame that is identical to the last one sent in the
-    /// same chat epoch. Off sends every frame again.
-    pub frame_dedup: bool,
     /// Denied app IDs and action classes applied before review.
     pub policy: crate::config::PolicySettings,
     /// Apps whose windows make an observation unsafe to deliver.
@@ -615,7 +612,6 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             wait_text: settings.wait_text,
             local_proof: settings.local_proof,
             busy_skip: settings.busy_skip,
-            frame_dedup: settings.frame_dedup,
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,

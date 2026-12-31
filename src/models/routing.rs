@@ -430,6 +430,7 @@ pub fn build_models(config: &RoutingConfig) -> Result<ModelBundle, ModelError> {
         verifier,
         !matches!(profile.adapter.as_str(), "disabled" | "os"),
         false,
+        false,
     )
 }
 
@@ -615,6 +616,7 @@ impl super::RoutePlan {
                 VerificationPlan::Disabled | VerificationPlan::OsOnly
             ),
             app.control.action_block_enabled,
+            app.control.frame_dedup,
         )
     }
 }
@@ -627,6 +629,7 @@ fn assemble_bundle(
     verify: Arc<dyn Verify>,
     visual_verification: bool,
     blocks: bool,
+    frame_dedup: bool,
 ) -> Result<ModelBundle, ModelError> {
     let speech_profile = speech_route.for_role("openai-transcribe")?;
     let brain_profile = brain_route.for_role("openai-compat")?;
@@ -708,7 +711,8 @@ fn assemble_bundle(
         _ if brain_profile.adapter == "disabled" => brain::build(&brain_profile, None)?,
         _ => Arc::new(
             brain::chat::Chat::new_with_motor(&brain_profile, key, motor_mode, vision)?
-                .routed(billing, blocks),
+                .routed(billing, blocks)
+                .with_frame_dedup(frame_dedup),
         ),
     };
     let timeout = brain_route

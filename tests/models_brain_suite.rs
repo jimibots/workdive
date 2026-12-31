@@ -4752,6 +4752,107 @@ async fn http_identical_frames_keep_one_live_image_and_the_latest_id_in_one_gene
     }
 }
 
+/// In a chat epoch an unchanged screen is not uploaded again: the second turn
+/// carries no new image, keeps the previous one in history and tells the model
+/// the screen is unchanged; a changed screen uploads its new frame (replacing
+/// the old one); a stateless protocol keeps sending every frame.
+#[tokio::test]
+async fn an_unchanged_screen_is_not_attached_again_in_a_chat_epoch() {
+    use workdive::{
+        config::AppConfig, config::EnvFileStore, models::routing::build_models_for_app,
+    };
+    let listener = bind().await;
+    let app = AppConfig::from_toml_str(&format!(
+        r#"
+            version=1
+            [routing]
+            speech="disabled"
+            brain="peer"
+            [providers.peer]
+            kind="vllm"
+            protocol="openai-chat"
+            model="fixture"
+            endpoint="http://{}"
+        "#,
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let model = build_models_for_app(&app, &EnvFileStore::new(home.path().join("env")))
+        .unwrap()
+        .brain;
+    let server = tokio::spawn(async move {
+        let mut observations = Vec::new();
+        for text in ["first", "second", "third"] {
+            let request = Request::read(&listener).await;
+            let body = request.json();
+            observations.push((
+                body.to_string().matches("data:image/jpeg").count(),
+                body.to_string()
+                    .contains("screen unchanged since the previous screenshot"),
+            ));
+            request.chat(&[json!({"content":text})], "stop").await;
+        }
+        observations
+    });
+    let first = frame(31, 4, 4);
+    let same = match frame(32, 4, 4) {
+        BrainInput::Observation {
+            observation: mut o, ..
+        } => {
+            if let BrainInput::Observation {
+                observation: first_o,
+                ..
+            } = &first
+            {
+                o.frame = first_o.frame.clone();
+            }
+            BrainInput::Observation {
+                observation: o,
+                scene_revision: 13,
+            }
+        }
+        other => other,
+    };
+    let inputs = vec![
+        first,
+        BrainInput::Text("look".into()),
+        same,
+        BrainInput::Text("again".into()),
+        frame(33, 4, 4),
+        BrainInput::Text("third".into()),
+    ];
+    let events = model
+        .open(context(), stream::iter(inputs).boxed())
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    let observations = server.await.unwrap();
+    // Each request keeps one image; the unchanged turn adds only the note.
+    // The note text stays in the history afterwards, so the third request
+    // (after the image changed again) still carries the old note string.
+    assert_eq!(
+        [observations[0], observations[1]],
+        [(1, false), (1, true)],
+        "image count and unchanged note per request"
+    );
+    assert_eq!(
+        observations[2].0, 1,
+        "the changed screen still sends one image"
+    );
+    // Two fresh uploads (first and third frames) even though three requests ran.
+    assert_eq!(model.usage().images_sent, 2);
+    for expected in ["first", "second", "third"] {
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                BrainEvent::TextDelta(text) if text == expected
+            )),
+            "{expected} reply missing: {events:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn http_identical_revision_zero_frames_rebind_to_the_new_generation() {
     use workdive::frame::FrameDelivery;

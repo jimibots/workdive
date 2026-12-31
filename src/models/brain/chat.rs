@@ -186,6 +186,14 @@ impl Codec for Protocol {
         Ok(())
     }
 
+    /// The note appended in place of a screen identical to the last one sent
+    /// in this epoch: the previous image is still in the turn above it.
+    fn unchanged_screen(&self) -> Option<Value> {
+        Some(self.user(
+            "[screen unchanged since the previous screenshot; the image above still applies]",
+        ))
+    }
+
     fn prune_images(&self, messages: &mut [Value]) {
         const OMITTED: &str = "[prior screenshot omitted]";
         for message in messages {
