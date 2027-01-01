@@ -264,10 +264,20 @@ fn reject_bad_references_and_never_serialize_literals() {
         "version=2\n[routing]",
         "[routing]\nbrain='absent'",
         "[routing]\n[control]\nmodel_timeout_secs=0",
+        "[routing]\n[control]\nreview_timeout_secs=0",
         "[routing]\n[providers.a]\nkind='openai'\napi_key='literal'",
     ] {
         assert!(AppConfig::from_toml_str(input).is_err());
     }
+    // The Confirm card waits 30 s by default and is configurable under [control].
+    let default = workdive::control::ControlConfig::default();
+    assert_eq!(default.review_timeout, std::time::Duration::from_secs(30));
+    let configured =
+        AppConfig::from_toml_str("[routing]\n[control]\nreview_timeout_secs=45").unwrap();
+    assert_eq!(
+        workdive::control::ControlConfig::from(&configured).review_timeout,
+        std::time::Duration::from_secs(45)
+    );
     for raw in [
         "sk-proj-secret",
         "Bearer literal",

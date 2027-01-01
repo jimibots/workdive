@@ -225,8 +225,13 @@ impl Driver for FakeDesktop {
     }
 
     async fn type_text(&self, text: &str) -> Result<(), DesktopError> {
-        driver::type_chars(text, |ch| {
-            let key = ch.to_string();
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        driver::type_chars(&text, |ch| {
+            let key = if ch == '\n' {
+                "Return".to_owned()
+            } else {
+                ch.to_string()
+            };
             self.key(&key, true)?;
             self.key(&key, false)
         })

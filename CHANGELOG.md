@@ -6,6 +6,23 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.27 — 2027-01-01
+
+多行文本（数学题进备忘录）不再要求确认，确认后的文本也能真正落到屏幕上。
+
+### 修复
+- **换行符不再触发确认**：`gate::has_control_key` 只把「会擦除已有内容」的控制符（`\x08` 退格、`\x7f` 删除）当需要确认的控制字符；`\n`、`\r\n`、单独的 `\r` 是多行文本本身，直接放行。`shell` / `system_power` 仍按整串（含跨行）判定，包含 `rm -rf`、`shutdown` 的词无论放在哪一行都照旧弹确认；`HighImpactOnly`（reduced 策略）同步。
+- **多行文本按真实回车键入**：macOS 的 `type_text` 把换行改成 `CGEvent` 的返回值（`KeyCode::RETURN`）而不是塞进字符串事件的 `\n`；Windows 发 `VK_RETURN`；X11/XKB 映射为 `XK_Return`；`\r\n` 与单独的 `\r` 各算一次换行（不再产生两个回车）。之前即使确认通过，备忘录/文本域里也可能看不到换行或整段没落进去。
+- **确认卡片等待时间可配**：新增 `[control] review_timeout_secs`（默认 30 秒，`0` 被拒绝）。原来写死 10 秒，长题目还没读完卡片就过期，点击过期卡片会被当成取消。
+- **菜单栏时钟不再取消确认**：`gate::recheck` 在确认前后的截图像素比对中，忽略位于显示器顶部 44 pt 系统菜单栏条带内的变化（macOS 时钟跳分钟、电池/网络图标刷新）；条带以下任何变化（包括编辑区、别的窗口）仍判为画面漂移并取消。没有显示器几何信息时（例如测试或后端不给）保持原来的全量 fail-closed 比对。
+- **文本快路径与本地证明同步放宽**：`CompositeDecider` 的常规文本判断和 `work::typed_proof` 允许 `\n`/`\r`，不再因为多行而放弃本地确认/跳过远端风险模型。
+
+### 测试
+- 单测 `gate::tests::line_breaks_do_not_prompt_but_erasing_controls_and_shell_still_do`、`gate::tests::recheck_ignores_menu_bar_clock_changes_but_not_edits_below_the_band`。
+- 集成 `control_suite::multiline_text_types_directly_without_review_and_reaches_the_desktop`、`control_suite::multiline_crlf_text_also_skips_review`、`control_suite::a_reviewed_text_action_still_types_after_the_operator_confirms`。
+- `config_v04_suite` 增加 `review_timeout_secs` 校验（默认 30、`0` 拒绝、`45` 生效）。
+- `safety_v04_suite::dialog_and_super_actions_require_review` 里原来用 `"ls\n"` 测“需要确认”，改为 `"rm -rf dir\n"`（换行本身不再触发确认）。
+
 ## v0.7.26 — 2027-01-01
 
 修复绘图场景下 `inspect` 被多余参数拒绝的问题。

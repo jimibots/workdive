@@ -419,6 +419,10 @@ pub struct ControlSettings {
     /// What macOS text entry does when it cannot positively identify the
     /// focused field: refuse, or allow a local review for that narrow case.
     pub unknown_text_focus: UnknownTextFocus,
+    /// How long the local Confirm card waits for the operator before the
+    /// action is cancelled. A longer card (multi-line text) needs reading
+    /// time; 30 s by default.
+    pub review_timeout_secs: u64,
     /// Pacing for the 2nd and later desktop actions of one instruction. `null`
     /// keeps the configured `pacing` for every step. A continuous multi-step
     /// task can use `standard` or `fast` after its first, cautious click.
@@ -493,6 +497,7 @@ impl Default for ControlSettings {
             verify_before_click: true,
             review_policy: ReviewPolicy::default(),
             unknown_text_focus: UnknownTextFocus::default(),
+            review_timeout_secs: 30,
             burst_pacing: None,
             risk_frame_max_age_ms: 100,
             instant_commands: InstantCommands::default(),
@@ -1017,6 +1022,9 @@ impl AppConfig {
         }
         ControlValidation::model_timeout_secs(self.control.model_timeout_secs)
             .map_err(|_| invalid("model_timeout_secs must be positive"))?;
+        if self.control.review_timeout_secs == 0 {
+            return Err(invalid("review_timeout_secs must be positive"));
+        }
         if self
             .control
             .verify_roi

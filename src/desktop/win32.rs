@@ -315,11 +315,18 @@ impl Driver for Win32Desktop {
     }
 
     async fn type_text(&self, text: &str) -> Result<(), DesktopError> {
+        // CRLF and a lone CR are one line break each; both send VK_RETURN.
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         for (index, ch) in text.chars().enumerate() {
             if index > 0 {
                 tokio::time::sleep(TEXT_CHAR_GAP).await;
             }
-            input::type_char(ch)?;
+            if ch == '\n' {
+                self.key("Return", true)?;
+                self.key("Return", false)?;
+            } else {
+                input::type_char(ch)?;
+            }
         }
         Ok(())
     }

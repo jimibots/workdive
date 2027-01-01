@@ -185,12 +185,19 @@ fn rect_within(inner: crate::desktop::Rect, outer: crate::desktop::Rect) -> bool
 /// when the focused value is readable before typing (prior text + typed text);
 /// elsewhere no proof is attached and the ordinary executed path stays.
 fn typed_proof(before: &Observation, text: &str) -> Option<OsPredicate> {
-    if text.is_empty() || text.chars().any(char::is_control) {
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\r')
+    {
         return None;
     }
+    // The field stores each typed line break as "\n": normalize CRLF / CR the
+    // same way the desktop driver does before hashing.
+    let typed = text.replace("\r\n", "\n").replace('\r', "\n");
     let prior = native::screen_text(before)?.focused_value?;
     Some(OsPredicate::FocusedTextMatches {
-        expected_digest: crate::models::text_digest(&format!("{prior}{text}")),
+        expected_digest: crate::models::text_digest(&format!("{prior}{typed}")),
     })
 }
 
@@ -1618,9 +1625,12 @@ mod local_proof_tests {
         // Without a focused value (no AX / non-macOS / not a text field) no
         // proof is offered and the ordinary executed path remains.
         assert_eq!(typed_proof(&with_focus(None), "hello"), None);
-        // Empty text or control characters are refused.
+        // Empty text or erasing control characters are refused.
         assert_eq!(typed_proof(&with_focus(None), ""), None);
-        assert_eq!(typed_proof(&with_focus(None), "a\nb"), None);
+        assert_eq!(typed_proof(&with_focus(None), "a\x08b"), None);
+        // A line break is ordinary text: the proof still needs a readable
+        // focused value, but the break itself is no longer refused.
+        assert!(typed_proof(&with_focus(None), "a\nb").is_none());
     }
 
     #[test]

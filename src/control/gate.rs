@@ -403,8 +403,13 @@ pub(super) fn editable(observation: &Observation) -> bool {
         == Some(true)
 }
 
+/// Erasing keys embedded in typed text. A line break (`\n`, `\r`) is ordinary
+/// multi-line text and never asks for a confirmation; a backspace or delete
+/// character can silently erase what was already in the field and keeps the
+/// review floor. Shell commands are still judged on the whole string by
+/// `shell`, which splits on line breaks like any other whitespace.
 fn has_control_key(text: &str) -> bool {
-    text.contains(['\r', '\n', '\x08', '\x7f'])
+    text.contains(['\x08', '\x7f'])
 }
 
 pub(super) fn requires_review(update: &Update) -> bool {
@@ -650,6 +655,35 @@ pub(super) fn details(update: &Update) -> std::sync::Arc<crate::overlay::ReviewD
 // display layout and image, allowing only small per-channel capture noise or
 // a strictly isolated vertical blinking text caret.
 // The human pointer can move independently of the target during confirmation.
+/// Height in logical points of the top system bar (the macOS menu bar and
+/// other desktop top panels) that repaints on its own — the clock ticks, the
+/// battery or network icon changes. A pixel change confined to that band is
+/// noise, not an edit to the confirmed target, so it must not cancel a card
+/// the user is still reading.
+const SYSTEM_BAR_POINTS: f64 = 44.0;
+
+fn in_system_bar(observation: &Observation, col: u32, row: u32) -> bool {
+    if observation.monitors.is_empty()
+        || observation.frame.width() == 0
+        || observation.frame.height() == 0
+    {
+        return false;
+    }
+    let (w, h) = observation.frame.dimensions();
+    let x = f64::from(observation.bounds.x)
+        + f64::from(col) * f64::from(observation.bounds.width) / f64::from(w);
+    let y = f64::from(observation.bounds.y)
+        + f64::from(row) * f64::from(observation.bounds.height) / f64::from(h);
+    observation.monitors.iter().any(|monitor| {
+        let top = f64::from(monitor.bounds.y);
+        let band = (SYSTEM_BAR_POINTS * monitor.scale_factor).round().max(1.0);
+        x >= f64::from(monitor.bounds.x)
+            && x < f64::from(monitor.bounds.x + monitor.bounds.width as i32)
+            && y >= top
+            && y < top + band
+    })
+}
+
 pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
     const MAX_CHANNEL_DRIFT: u8 = 8;
     if before.bounds != after.bounds
@@ -672,6 +706,11 @@ pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
             if (0..4).all(|i| a[i].abs_diff(b[i]) <= MAX_CHANNEL_DRIFT) {
                 continue;
             }
+            // A clock tick in the menu bar is unrelated to the action being
+            // confirmed; ignore it instead of calling the screen changed.
+            if in_system_bar(before, col, row) {
+                continue;
+            }
             changed += 1;
             left = left.min(col);
             right = right.max(col + 1);
@@ -692,6 +731,7 @@ pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::MonitorInfo;
 
     fn obs_with(frame: image::RgbaImage) -> Observation {
         Observation {
@@ -736,6 +776,104 @@ mod tests {
         }
         assert!(matches!(
             recheck(&before, &obs_with(wide)),
+            Gate::Block(reason) if reason == crate::ui_copy::ERR_DRIFT_CANCELLED
+        ));
+    }
+
+    #[test]
+    fn line_breaks_do_not_prompt_but_erasing_controls_and_shell_still_do() {
+        let text = |s: &str| Update::Ready(Action::Text(s.into()));
+        for safe in [
+            "第一题：一个圆柱形水桶，底面半径2分米，高5分米。",
+            "1. 一个圆柱形水桶\n2. 甲乙两地相距300千米",
+            "line one\r\nline two\rline three\n",
+            "plain text",
+        ] {
+            assert!(!requires_review(&text(safe)), "{safe:?}");
+        }
+        for risky in [
+            "erase\x08this",
+            "erase\x7fthis",
+            "rm -rf dir",
+            "line one\nrm -rf dir",
+            "shutdown\nnow",
+        ] {
+            assert!(requires_review(&text(risky)), "{risky:?}");
+        }
+        assert!(!high_impact_only(&text("line one\nline two")));
+        assert!(high_impact_only(&text("rm -rf dir\nline")));
+        assert!(high_impact_only(&text("cut\x08")));
+    }
+
+    fn obs_over_monitor(frame: image::RgbaImage, monitor: Option<MonitorInfo>) -> Observation {
+        let bounds = Rect {
+            x: 0,
+            y: 0,
+            width: frame.width(),
+            height: frame.height(),
+        };
+        Observation {
+            observation_id: 1,
+            captured_at: Instant::now(),
+            bounds,
+            frame: Arc::new(frame),
+            monitors: monitor.into_iter().collect(),
+            active_window: None,
+            pointer: None,
+        }
+    }
+
+    #[test]
+    fn recheck_ignores_menu_bar_clock_changes_but_not_edits_below_the_band() {
+        let w = 400u32;
+        let h = 300u32;
+        let base = image::RgbaImage::from_pixel(w, h, image::Rgba([20, 20, 20, 255]));
+        let monitor = MonitorInfo {
+            id: "main".into(),
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            },
+            scale_factor: 1.0,
+            primary: true,
+            work_area: Some(Rect {
+                x: 0,
+                y: 44,
+                width: w,
+                height: h - 44,
+            }),
+        };
+        let before = obs_over_monitor(base.clone(), Some(monitor.clone()));
+
+        // Clock text in the top menu bar band (rows < 44 at 1x).
+        let mut clock = base.clone();
+        for x in 300..360 {
+            clock.put_pixel(x, 8, image::Rgba([230, 230, 230, 255]));
+        }
+        assert_eq!(
+            recheck(
+                &before,
+                &obs_over_monitor(clock.clone(), Some(monitor.clone()))
+            ),
+            Gate::Allow
+        );
+
+        // A real edit below the band is still drift and cancels the review.
+        let mut body = base.clone();
+        for x in 100..108 {
+            body.put_pixel(x, 120, image::Rgba([230, 230, 230, 255]));
+        }
+        assert!(matches!(
+            recheck(&before, &obs_over_monitor(body, Some(monitor.clone()))),
+            Gate::Block(reason) if reason == crate::ui_copy::ERR_DRIFT_CANCELLED
+        ));
+
+        // Without monitor geometry there is no top band: the same clock
+        // pixels are just a screen change (fail closed).
+        assert!(matches!(
+            recheck(&before, &obs_over_monitor(clock.clone(), None)),
             Gate::Block(reason) if reason == crate::ui_copy::ERR_DRIFT_CANCELLED
         ));
     }

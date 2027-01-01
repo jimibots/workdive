@@ -354,6 +354,8 @@ pub(super) async fn type_text(conn: &RustConnection, root: Window, text: &str) -
         (None, 0, caps)
     };
     let mut previous = None;
+    // CRLF and a lone CR are one line break each; both map to XK_Return.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     for ch in text.chars() {
         let stroke = match &keys {
             Some(keys) => lookup_group(keys, map.first, active, ch),

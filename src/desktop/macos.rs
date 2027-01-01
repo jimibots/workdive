@@ -727,9 +727,26 @@ impl Driver for MacDesktop {
     }
 
     async fn type_text(&self, text: &str) -> Result<(), DesktopError> {
-        driver::type_chars(text, |ch| {
+        // A line break is a real Return key, not a control character in a
+        // Unicode string event: most apps ignore "\n" in setString but every
+        // editor (Notes, TextEdit, a browser textarea) inserts a line on
+        // Return. CRLF and a lone CR both type one line break.
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        driver::type_chars(&text, |ch| {
             check_protected_entry()?;
             let source = source()?;
+            if ch == '\n' {
+                let down = CGEvent::new_keyboard_event(source.clone(), KeyCode::RETURN, true)
+                    .map_err(event_error)?;
+                let up = CGEvent::new_keyboard_event(source, KeyCode::RETURN, false)
+                    .map_err(event_error)?;
+                let state = self.input.lock().unwrap();
+                for event in [down, up] {
+                    event.set_flags(state.flags);
+                    post(&event);
+                }
+                return Ok(());
+            }
             let down = CGEvent::new_keyboard_event(source.clone(), 0, true).map_err(event_error)?;
             let up = CGEvent::new_keyboard_event(source, 0, false).map_err(event_error)?;
             let mut buf = [0; 2];

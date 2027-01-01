@@ -616,7 +616,7 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             policy: crate::config::PolicySettings::default(),
             privacy: crate::config::PrivacySettings::default(),
             double_escape_window: DOUBLE_ESCAPE_WINDOW,
-            review_timeout: Duration::from_secs(10),
+            review_timeout: Duration::from_secs(settings.review_timeout_secs.max(1)),
             model_timeout: Duration::from_secs(settings.model_timeout_secs.unwrap_or(60)),
             capture: CaptureRequest {
                 monitor_id: settings.monitor_id.clone(),

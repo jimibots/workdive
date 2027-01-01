@@ -8756,3 +8756,65 @@ async fn typed_and_spoken_commands_are_logged_with_their_source_and_cleared() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn multiline_text_types_directly_without_review_and_reaches_the_desktop() {
+    // A multi-line math problem (line breaks only) is ordinary text: no
+    // review card, and the whole string reaches the desktop as one Text step.
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let problem = "1. 一个圆柱形水桶，底面半径2分米，高5分米，容积是多少升？\n\
+                   2. 甲乙两地相距300千米，两车同时从两地相对开出，速度分别是每小时40千米和50千米，几小时相遇？\r\n\
+                   3. 一根绳子长12米，用去三分之一，还剩多少米？";
+    let result = submit(&control, Update::Ready(Action::Text(problem.into())))
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{result:?}"
+    );
+    let applied = io.applied.lock().unwrap().clone();
+    assert!(
+        applied
+            .iter()
+            .any(|(_, primitive)| matches!(primitive, Primitive::Text(t) if t == problem)),
+        "multi-line text was not typed as submitted: {applied:?}"
+    );
+}
+
+#[tokio::test]
+async fn multiline_crlf_text_also_skips_review() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let text = "第一行\r\n第二行\r第三行";
+    let result = submit(&control, Update::Ready(Action::Text(text.into())))
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        ResultMsg::Executed { .. } | ResultMsg::Verified(_)
+    ));
+    assert_eq!(control.status().await.unwrap().state, SessionState::Ready);
+}
+
+#[tokio::test]
+async fn a_reviewed_text_action_still_types_after_the_operator_confirms() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    // A shell-looking word still prompts; after confirmation the full text
+    // (line breaks included) is what gets typed.
+    let text = "rm -rf dir\n2. 第二行题目";
+    let id = review(&control, Update::Ready(Action::Text(text.into()))).await;
+    let result = click_confirm(&io, &control, id).await.unwrap();
+    assert!(
+        matches!(result, ResultMsg::Executed { .. } | ResultMsg::Verified(_)),
+        "{result:?}"
+    );
+    let applied = io.applied.lock().unwrap().clone();
+    assert!(
+        applied
+            .iter()
+            .any(|(_, primitive)| matches!(primitive, Primitive::Text(t) if t == text)),
+        "confirmed multi-line text was not typed: {applied:?}"
+    );
+}

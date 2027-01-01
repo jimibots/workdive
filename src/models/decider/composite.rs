@@ -107,7 +107,9 @@ impl Decider for CompositeDecider {
                     Update::Ready(Action::Text(text)) => {
                         editable == Some(true)
                             && !text.is_empty()
-                            && !text.chars().any(char::is_control)
+                            && !text
+                                .chars()
+                                .any(|c| c.is_control() && c != '\n' && c != '\r')
                     }
                     _ => false,
                 };

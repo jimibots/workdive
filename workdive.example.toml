@@ -36,6 +36,9 @@ review_policy = "standard"
 # macOS text entry when the focused field cannot be positively identified:
 # "block" (fail closed, default) or "confirm" (ask on the local Confirm card).
 unknown_text_focus = "block"
+# How long the local Confirm card waits for the operator before cancelling
+# the action; a multi-line text card needs reading time (default 30 seconds).
+review_timeout_secs = 30
 # Reuse an observation this old (ms) as risk evidence within one admission
 # decision; 0 always captures again.
 risk_frame_max_age_ms = 100

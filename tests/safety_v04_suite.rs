@@ -656,7 +656,10 @@ async fn dialog_and_super_actions_require_review() {
         Update::Ready(Action::Key {
             chord: vec!["Super".into(), "q".into()],
         }),
-        Update::Ready(Action::Text("ls\n".into())),
+        // Shell words still prompt, with or without line breaks; `\n` / `\r`
+        // alone are ordinary multi-line text and no longer prompt (covered by
+        // `multiline_text_types_without_review_or_dropping_its_line_breaks`).
+        Update::Ready(Action::Text("rm -rf dir\n".into())),
         Update::SemanticAction {
             intent: "clipboard_paste".into(),
             target: "rm -rf\r".into(),
