@@ -49,6 +49,7 @@ struct TestSurfaces {
     pill_bounds: Option<Rect>,
     canvas_reset: bool,
     synced_drafts: Vec<String>,
+    clipboard: String,
 }
 
 impl Surfaces for TestSurfaces {
@@ -141,6 +142,10 @@ impl Surfaces for TestSurfaces {
     }
     fn sync_edit_draft(&mut self, draft: &str) -> ResultOf<()> {
         self.synced_drafts.push(draft.to_owned());
+        Ok(())
+    }
+    fn set_clipboard(&mut self, text: &str) -> ResultOf<()> {
+        self.clipboard = text.to_owned();
         Ok(())
     }
     fn poll(&mut self) -> ResultOf<Vec<UiInput>> {
@@ -289,6 +294,92 @@ fn typing_lands_at_the_clicked_insertion_point() {
     hud.windows.inputs = vec![UiInput::Enter];
     hud.poll().unwrap();
     assert_eq!(hud.caret, 0);
+}
+
+#[test]
+fn selection_copy_cut_paste_and_select_all_edit_the_draft() {
+    let mut hud = Hud::new(TestSurfaces::default(), Events::default());
+    hud.present(scene(PillState::Editing), true).unwrap();
+    hud.windows.inputs = vec![UiInput::Text("hello world".into())];
+    hud.poll().unwrap();
+    assert_eq!(hud.command, "hello world");
+
+    // Shift+Left twice, then copy: the clipboard gets "ld" and the draft stays.
+    hud.windows.inputs = vec![
+        UiInput::ExtendCaret(-1),
+        UiInput::ExtendCaret(-1),
+        UiInput::Copy,
+    ];
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.clipboard, "ld");
+    assert_eq!(hud.command, "hello world");
+    assert_eq!(hud.selection(), Some((9, 11)));
+
+    // Cut removes the selection and keeps it on the clipboard.
+    hud.windows.inputs = vec![UiInput::Cut];
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.clipboard, "ld");
+    assert_eq!(hud.command, "hello wor");
+    assert_eq!((hud.caret, hud.selection()), (9, None));
+
+    // Paste inserts at the caret; a selection is replaced by pasted text.
+    hud.windows.inputs = vec![UiInput::Paste("XY".into())];
+    hud.poll().unwrap();
+    assert_eq!(hud.command, "hello worXY");
+    hud.windows.inputs = vec![UiInput::SelectAll, UiInput::Paste("new".into())];
+    hud.poll().unwrap();
+    assert_eq!(hud.command, "new");
+    assert_eq!((hud.caret, hud.anchor), (3, None));
+
+    // Copy with no selection copies the whole draft.
+    hud.windows.inputs = vec![UiInput::Copy];
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.clipboard, "new");
+
+    // Plain arrows collapse the selection; Shift+Home extends to the start.
+    hud.windows.inputs = vec![
+        UiInput::CaretStep(0),
+        UiInput::ExtendCaretTo(0),
+        UiInput::Copy,
+    ];
+    hud.poll().unwrap();
+    assert_eq!(hud.windows.clipboard, "new");
+    // Paste flattens line breaks and control characters into spaces.
+    hud.windows.inputs = vec![
+        UiInput::Caret(usize::MAX),
+        UiInput::Paste("a\nb\tc\u{7}".into()),
+    ];
+    hud.poll().unwrap();
+    assert_eq!(hud.command, "newa b c ");
+}
+
+#[test]
+fn clipboard_events_are_ignored_outside_the_editor() {
+    let mut hud = Hud::new(TestSurfaces::default(), Events::default());
+    hud.present(scene(PillState::Listening), true).unwrap();
+    hud.windows.inputs = vec![
+        UiInput::SelectAll,
+        UiInput::Copy,
+        UiInput::Cut,
+        UiInput::Paste("x".into()),
+    ];
+    hud.poll().unwrap();
+    assert!(hud.command.is_empty());
+    assert!(hud.windows.clipboard.is_empty());
+}
+
+#[test]
+fn extend_caret_clamps_like_the_plain_caret() {
+    let mut hud = Hud::new(TestSurfaces::default(), Events::default());
+    hud.present(scene(PillState::Editing), true).unwrap();
+    hud.windows.inputs = vec![UiInput::Text("abc".into()), UiInput::ExtendCaret(-10)];
+    hud.poll().unwrap();
+    assert_eq!(hud.selection(), Some((0, 3)));
+    // Extending back to the anchor (the original caret) collapses the range.
+    hud.windows.inputs = vec![UiInput::ExtendCaretTo(usize::MAX)];
+    hud.poll().unwrap();
+    assert_eq!(hud.selection(), None);
+    assert_eq!(hud.caret, 3);
 }
 
 #[test]

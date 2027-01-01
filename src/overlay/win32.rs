@@ -19,11 +19,17 @@ use windows_sys::{
             Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, ClientToScreen, ScreenToClient},
         },
         System::LibraryLoader::GetModuleHandleW,
+        System::{
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+        },
         UI::{
             Input::KeyboardAndMouse::{
                 GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
-                TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_HOME,
-                VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
+                TRACKMOUSEEVENT, TrackMouseEvent, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE,
+                VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP, VK_V, VK_X,
             },
             WindowsAndMessaging::*,
         },
@@ -84,6 +90,71 @@ thread_local! {
 // WinUser.h defines this message alongside TrackMouseEvent. windows-sys
 // exports the name only under the separate Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02a3;
+// Clipboard format for UTF-16 text (WinUser.h CF_UNICODETEXT).
+const CF_UNICODETEXT: u32 = 13;
+
+/// UTF-16 text currently on the clipboard, if any.
+fn clipboard_text() -> Option<String> {
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let mut units = Vec::new();
+        if !handle.is_null() {
+            let pointer = GlobalLock(handle) as *const u16;
+            if !pointer.is_null() {
+                let bytes = GlobalSize(handle);
+                let len = bytes / 2;
+                for i in 0..len {
+                    let unit = *pointer.add(i);
+                    if unit == 0 {
+                        break;
+                    }
+                    units.push(unit);
+                }
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        if units.is_empty() {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&units))
+    }
+}
+
+/// Replace the clipboard with `text` as UTF-16. WM_PASTE is never used so a
+/// draft cannot be pasted twice through both the native message and our
+/// own input path.
+fn set_clipboard(text: &str) -> bool {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    units.push(0);
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return false;
+        }
+        if EmptyClipboard() == 0 {
+            CloseClipboard();
+            return false;
+        }
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+        if memory.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        let pointer = GlobalLock(memory) as *mut u16;
+        if pointer.is_null() {
+            CloseClipboard();
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), pointer, units.len());
+        GlobalUnlock(memory);
+        let stored = SetClipboardData(CF_UNICODETEXT, memory);
+        CloseClipboard();
+        stored.is_null() == false
+    }
+}
 const WAKE: u32 = WM_APP + 1;
 
 fn emit(input: UiInput) {
@@ -203,15 +274,32 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // not edited by an EDIT control; character keys still arrive as
             // WM_CHAR right after this message.
             let shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+            let control = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+            if control {
+                let key = wp as u16;
+                let text = (key == VK_V).then(clipboard_text).flatten();
+                PENDING.with_borrow_mut(|state| match key {
+                    VK_C => state.inputs.push(UiInput::Copy),
+                    VK_X => state.inputs.push(UiInput::Cut),
+                    VK_V => {
+                        if let Some(text) = text {
+                            state.inputs.push(UiInput::Paste(text));
+                        }
+                    }
+                    VK_A => state.inputs.push(UiInput::SelectAll),
+                    _ => {}
+                });
+                return 0;
+            }
             PENDING.with_borrow_mut(|state| match wp as u16 {
                 VK_BACK => state.inputs.push(UiInput::Backspace),
                 VK_DELETE => state.inputs.push(UiInput::Delete),
-                VK_LEFT => state
-                    .inputs
-                    .push(UiInput::CaretStep(if shift { -5 } else { -1 })),
-                VK_RIGHT => state
-                    .inputs
-                    .push(UiInput::CaretStep(if shift { 5 } else { 1 })),
+                VK_LEFT if shift => state.inputs.push(UiInput::ExtendCaret(-1)),
+                VK_RIGHT if shift => state.inputs.push(UiInput::ExtendCaret(1)),
+                VK_LEFT => state.inputs.push(UiInput::CaretStep(-1)),
+                VK_RIGHT => state.inputs.push(UiInput::CaretStep(1)),
+                VK_HOME | VK_UP if shift => state.inputs.push(UiInput::ExtendCaretTo(0)),
+                VK_END | VK_DOWN if shift => state.inputs.push(UiInput::ExtendCaretTo(usize::MAX)),
                 VK_HOME | VK_UP => state.inputs.push(UiInput::Caret(0)),
                 VK_END | VK_DOWN => state.inputs.push(UiInput::Caret(usize::MAX)),
                 _ => {}
@@ -640,6 +728,11 @@ impl Surfaces for Windows {
         } else if visible && self.target.is_some() {
             self.focus_editor()?;
         }
+        Ok(())
+    }
+
+    fn set_clipboard(&mut self, text: &str) -> ResultOf<()> {
+        set_clipboard(text);
         Ok(())
     }
 

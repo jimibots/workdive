@@ -24,6 +24,17 @@ enum {
     DD_INPUT_RIGHT = 6,
     DD_INPUT_HOME = 7,
     DD_INPUT_END = 8,
+    // Editing commands forwarded to Rust (which owns the draft and selection).
+    DD_INPUT_COPY = 9,
+    DD_INPUT_CUT = 10,
+    DD_INPUT_SELECT_ALL = 11,
+    // Clipboard text captured by AppKit for Cmd+V; Rust inserts it.
+    DD_INPUT_PASTE = 12,
+    // Shift + motion: extend the selection instead of moving the caret.
+    DD_INPUT_SHIFT_LEFT = 13,
+    DD_INPUT_SHIFT_RIGHT = 14,
+    DD_INPUT_SHIFT_HOME = 15,
+    DD_INPUT_SHIFT_END = 16,
 };
 
 void dd_input_view_set_window_focus(void *handle);
@@ -144,22 +155,58 @@ static NSRange dd_clamp_range(NSRange range, NSUInteger length) {
 
 - (void)keyDown:(NSEvent *)event {
     if (!self.editing) return;
-    // Arrows, Home and End move the caret when no composition is active. They
-    // are handled here so an input method that would otherwise swallow them
-    // cannot block caret movement in the single-line pill. While composing,
-    // the input method keeps them (candidate navigation).
+    NSEventModifierFlags mods =
+        event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    // Document-style editing shortcuts (Cmd+C/V/X/A). Without this the key
+    // would reach the input method or produce a control character, so a draft
+    // could not be copied or pasted. Clipboard text is read here and handed
+    // to Rust, which owns the draft and selection.
+    if ((mods & NSEventModifierFlagCommand) && self.markedText.length == 0) {
+        NSString *key = [event.charactersIgnoringModifiers lowercaseString] ?: @"";
+        if ([key isEqualToString:@"c"]) {
+            [self push:DD_INPUT_COPY text:@""];
+            return;
+        }
+        if ([key isEqualToString:@"x"]) {
+            [self push:DD_INPUT_CUT text:@""];
+            return;
+        }
+        if ([key isEqualToString:@"a"]) {
+            [self push:DD_INPUT_SELECT_ALL text:@""];
+            return;
+        }
+        if ([key isEqualToString:@"v"]) {
+            NSString *paste = [[NSPasteboard generalPasteboard]
+                stringForType:NSPasteboardTypeString];
+            if (paste.length > 0) {
+                [self push:DD_INPUT_PASTE text:paste];
+            }
+            return;
+        }
+    }
+    // Arrows, Home and End move the caret (Shift extends the selection) when
+    // no composition is active. They are handled here so an input method that
+    // would otherwise swallow them cannot block caret movement in the
+    // single-line pill. While composing, the input method keeps them.
     if (self.markedText.length == 0) {
-        NSEventModifierFlags mods =
-            event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
         if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
                      NSEventModifierFlagOption)) == 0) {
+            BOOL shift = (mods & NSEventModifierFlagShift) != 0;
             switch (event.keyCode) {
-                case 123: [self push:DD_INPUT_LEFT text:@""]; return;
-                case 124: [self push:DD_INPUT_RIGHT text:@""]; return;
+                case 123:
+                    [self push:(shift ? DD_INPUT_SHIFT_LEFT : DD_INPUT_LEFT) text:@""];
+                    return;
+                case 124:
+                    [self push:(shift ? DD_INPUT_SHIFT_RIGHT : DD_INPUT_RIGHT) text:@""];
+                    return;
                 case 126:
-                case 115: [self push:DD_INPUT_HOME text:@""]; return;
+                case 115:
+                    [self push:(shift ? DD_INPUT_SHIFT_HOME : DD_INPUT_HOME) text:@""];
+                    return;
                 case 125:
-                case 119: [self push:DD_INPUT_END text:@""]; return;
+                case 119:
+                    [self push:(shift ? DD_INPUT_SHIFT_END : DD_INPUT_END) text:@""];
+                    return;
                 default: break;
             }
         }

@@ -27,7 +27,8 @@ use x11rb::{
             AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
             ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, Gcontext,
             GetInputFocusReply, InputFocus, KeyButMask, NotifyMode, PixmapWrapper, PropMode,
-            Rectangle, StackMode, Visualid, Window, WindowClass,
+            Rectangle, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent,
+            StackMode, Visualid, Window, WindowClass,
         },
     },
     rust_connection::RustConnection,
@@ -72,6 +73,12 @@ pub(super) struct Windows {
     state: u32,
     above: u32,
     cm: u32,
+    clipboard: u32,
+    clipboard_utf8: u32,
+    clipboard_text: String,
+    paste_target: Option<u32>,
+    paste_property: u32,
+    paste_requested_at: Option<Instant>,
     compositor: bool,
     visible: bool,
     check_cm_at: Option<Instant>,
@@ -411,6 +418,10 @@ impl Windows {
                 .is_ok_and(|v| (v.major_version, v.minor_version) >= (0, 2))
         });
         let timestamp_atom = atom(b"_WORKDIVE_PRESENTED")?;
+        let clipboard = atom(b"CLIPBOARD")?;
+        let clipboard_utf8 = atom(b"UTF8_STRING")?;
+        let clipboard_text = atom(b"WORKDIVE_CLIPBOARD")?;
+        let clipboard_property = atom(b"_WORKDIVE_PASTE")?;
         let state = atom(b"_NET_WM_STATE")?;
         let above = atom(b"_NET_WM_STATE_ABOVE")?;
         let protocols = atom(b"WM_PROTOCOLS")?;
@@ -570,6 +581,12 @@ impl Windows {
             state,
             above,
             cm,
+            clipboard,
+            clipboard_utf8,
+            clipboard_text: String::new(),
+            paste_target: None,
+            paste_property: clipboard_property,
+            paste_requested_at: None,
             compositor,
             visible: false,
             check_cm_at: (!watches_cm).then(Instant::now),
@@ -694,6 +711,100 @@ impl Windows {
                 .check()?;
         }
         Ok(())
+    }
+
+    /// Become the CLIPBOARD owner with `text`, answering later paste requests
+    /// from other applications.
+    fn hold_clipboard(&mut self, text: &str) -> XResult<()> {
+        self.clipboard_text = text.to_owned();
+        self.conn
+            .set_selection_owner(self.pill.window, self.clipboard, x11rb::CURRENT_TIME)?
+            .check()?;
+        Ok(())
+    }
+
+    /// Reply to another client's paste request (ICCCM SelectionRequest).
+    fn answer_selection_request(
+        &mut self,
+        request: &SelectionRequestEvent,
+        utf8_atom: u32,
+    ) -> XResult<()> {
+        let property =
+            if request.target == utf8_atom || request.target == u32::from(AtomEnum::STRING) {
+                self.conn.change_property8(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    request.property,
+                    utf8_atom,
+                    self.clipboard_text.as_bytes(),
+                )?;
+                request.property
+            } else {
+                0
+            };
+        let notify = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: request.time,
+            requestor: request.requestor,
+            selection: request.selection,
+            target: request.target,
+            property,
+        };
+        self.conn
+            .send_event(false, request.requestor, EventMask::NO_EVENT, notify)?
+            .check()?;
+        Ok(())
+    }
+
+    /// Text currently on the X11 clipboard for Ctrl+V, or None when another
+    /// client owns it (the reply arrives as SelectionNotify).
+    fn paste_text(&mut self) -> XResult<Option<String>> {
+        let owner = self
+            .conn
+            .get_selection_owner(self.clipboard)?
+            .reply()?
+            .owner;
+        if owner == self.pill.window {
+            return Ok(Some(self.clipboard_text.clone()));
+        }
+        if owner == x11rb::NONE {
+            return Ok(None);
+        }
+        let utf8_atom = self.conn.intern_atom(false, b"UTF8_STRING")?.reply()?.atom;
+        self.conn
+            .convert_selection(
+                self.pill.window,
+                self.clipboard,
+                utf8_atom,
+                self.paste_property,
+                x11rb::CURRENT_TIME,
+            )?
+            .check()?;
+        self.paste_requested_at = Some(Instant::now());
+        Ok(None)
+    }
+
+    /// Read the clipboard property from a SelectionNotify we received.
+    fn take_selection(&mut self, event: &SelectionNotifyEvent) -> XResult<Option<String>> {
+        if event.property == 0 || event.selection != self.clipboard {
+            return Ok(None);
+        }
+        let reply = self
+            .conn
+            .get_property(
+                true,
+                self.pill.window,
+                event.property,
+                AtomEnum::ANY,
+                0,
+                1024 * 256,
+            )?
+            .reply()?;
+        if reply.value.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8_lossy(&reply.value).into_owned()))
     }
 
     // PropertyNotify uses the same server clock as ButtonPress. The checked
@@ -875,14 +986,40 @@ impl Windows {
                     });
                 }
                 Event::KeyPress(e) if e.event == self.pill.window && self.target.is_some() => {
-                    if e.state
-                        .intersects(KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4)
+                    let modifiers =
+                        e.state & (KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4);
+                    let sym = keyboard::editor_symbol(&self.conn, e.detail, e.state, self.xkb)?;
+                    if modifiers.contains(KeyButMask::CONTROL)
+                        && !modifiers.intersects(KeyButMask::MOD1 | KeyButMask::MOD4)
                     {
+                        if let Some(input) = clipboard_key(sym) {
+                            inputs.push(input);
+                            continue;
+                        }
+                        if char::from_u32(sym) == Some('v') || char::from_u32(sym) == Some('V') {
+                            if let Some(text) = self.paste_text()? {
+                                inputs.push(UiInput::Paste(text));
+                            }
+                            continue;
+                        }
+                    }
+                    if !modifiers.is_empty() {
                         continue;
                     }
-                    let sym = keyboard::editor_symbol(&self.conn, e.detail, e.state, self.xkb)?;
-                    if let Some(input) = editor_key(sym) {
+                    let shift = e.state.contains(KeyButMask::SHIFT);
+                    if let Some(input) = editor_key(sym, shift) {
                         inputs.push(input);
+                    }
+                }
+                Event::SelectionRequest(e) if e.owner == self.pill.window => {
+                    let utf8 = self.clipboard_utf8;
+                    self.answer_selection_request(&e, utf8)?;
+                }
+                Event::SelectionNotify(e) if e.requestor == self.pill.window => {
+                    if let Some(text) = self.take_selection(&e)? {
+                        self.paste_target = None;
+                        self.paste_requested_at = None;
+                        inputs.push(UiInput::Paste(text));
                     }
                 }
                 Event::FocusOut(e)
@@ -1314,6 +1451,10 @@ impl Surfaces for Windows {
     fn set_editing(&mut self, editing: bool) -> Result<(), OverlayError> {
         self.editing(editing).map_err(backend)
     }
+    fn set_clipboard(&mut self, text: &str) -> ResultOf<()> {
+        self.hold_clipboard(text).map_err(backend)
+    }
+
     fn poll(&mut self) -> Result<Vec<UiInput>, OverlayError> {
         self.inputs().map_err(backend)
     }
@@ -1476,18 +1617,34 @@ impl Windows {
 }
 
 /// Map a keysym received by the focused pill to an editor input. Motion keys
-/// (arrows, Home/End) move the caret; text keys become `Text`.
-fn editor_key(sym: u32) -> Option<UiInput> {
+/// (arrows, Home/End) move the caret; with Shift they extend the selection.
+/// Text keys become `Text`.
+fn editor_key(sym: u32, shift: bool) -> Option<UiInput> {
     Some(match sym {
         keyboard::RETURN | 0xff8d => UiInput::Enter,
         keyboard::BACKSPACE => UiInput::Backspace,
         keyboard::DELETE => UiInput::Delete,
         keyboard::ESCAPE => UiInput::Escape,
+        keyboard::LEFT if shift => UiInput::ExtendCaret(-1),
+        keyboard::RIGHT if shift => UiInput::ExtendCaret(1),
+        keyboard::UP | keyboard::HOME if shift => UiInput::ExtendCaretTo(0),
+        keyboard::DOWN | keyboard::END if shift => UiInput::ExtendCaretTo(usize::MAX),
         keyboard::LEFT => UiInput::CaretStep(-1),
         keyboard::RIGHT => UiInput::CaretStep(1),
         keyboard::UP | keyboard::HOME => UiInput::Caret(0),
         keyboard::DOWN | keyboard::END => UiInput::Caret(usize::MAX),
         _ => UiInput::Text(keyboard::symbol_char(sym)?.to_string()),
+    })
+}
+
+/// Ctrl+C/X/A in the command field. Ctrl+V needs the X11 selection round
+/// trip and is handled where the clipboard owns the reply.
+fn clipboard_key(sym: u32) -> Option<UiInput> {
+    Some(match char::from_u32(sym)?.to_ascii_lowercase() {
+        'c' => UiInput::Copy,
+        'x' => UiInput::Cut,
+        'a' => UiInput::SelectAll,
+        _ => return None,
     })
 }
 
@@ -1498,45 +1655,51 @@ mod tests {
     #[test]
     fn editor_keys_move_the_caret_and_text_carries_its_character() {
         assert!(matches!(
-            editor_key(keyboard::LEFT),
+            editor_key(keyboard::LEFT, false),
             Some(UiInput::CaretStep(-1))
         ));
         assert!(matches!(
-            editor_key(keyboard::RIGHT),
+            editor_key(keyboard::RIGHT, false),
             Some(UiInput::CaretStep(1))
         ));
-        assert!(matches!(editor_key(keyboard::UP), Some(UiInput::Caret(0))));
         assert!(matches!(
-            editor_key(keyboard::HOME),
+            editor_key(keyboard::UP, false),
             Some(UiInput::Caret(0))
         ));
         assert!(matches!(
-            editor_key(keyboard::DOWN),
+            editor_key(keyboard::HOME, false),
+            Some(UiInput::Caret(0))
+        ));
+        assert!(matches!(
+            editor_key(keyboard::DOWN, false),
             Some(UiInput::Caret(usize::MAX))
         ));
         assert!(matches!(
-            editor_key(keyboard::END),
+            editor_key(keyboard::END, false),
             Some(UiInput::Caret(usize::MAX))
         ));
         assert!(matches!(
-            editor_key(keyboard::BACKSPACE),
+            editor_key(keyboard::BACKSPACE, false),
             Some(UiInput::Backspace)
         ));
         assert!(matches!(
-            editor_key(keyboard::DELETE),
+            editor_key(keyboard::DELETE, false),
             Some(UiInput::Delete)
         ));
-        assert!(matches!(editor_key(keyboard::RETURN), Some(UiInput::Enter)));
         assert!(matches!(
-            editor_key(keyboard::ESCAPE),
+            editor_key(keyboard::RETURN, false),
+            Some(UiInput::Enter)
+        ));
+        assert!(matches!(
+            editor_key(keyboard::ESCAPE, false),
             Some(UiInput::Escape)
         ));
-        match editor_key('a' as u32) {
+        match editor_key('a' as u32, false) {
             Some(UiInput::Text(t)) => assert_eq!(t, "a"),
             other => panic!("{other:?}"),
         }
         assert!(
-            editor_key(0xffef).is_none(),
+            editor_key(0xffef, false).is_none(),
             "unassigned keysyms are ignored"
         );
     }

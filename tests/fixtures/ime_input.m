@@ -138,21 +138,54 @@ void dd_fixture_set_script(void *view, const char *utf8) {
     v.script = [dd_fixture_text(utf8) componentsSeparatedByString:@"\n"];
 }
 
+static void dd_fixture_key_mods_impl(void *view, const char *chars,
+                                     unsigned short key_code, unsigned long mods);
+
 void dd_fixture_key(void *view, const char *chars, unsigned short key_code) {
+    dd_fixture_key_mods_impl(view, chars, key_code, 0);
+}
+
+static void dd_fixture_key_mods_impl(void *view, const char *chars,
+                                     unsigned short key_code, unsigned long mods) {
     NSWindow *window = [(__bridge NSView *)view window];
     if (!window) return;
     NSString *text = dd_fixture_text(chars);
+    NSString *ignoring = mods ? [text lowercaseString] : text;
     NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
-                                 modifierFlags:0
+                                 modifierFlags:(NSEventModifierFlags)mods
                                      timestamp:0
                                   windowNumber:[window windowNumber]
                                        context:nil
                                     characters:text
-                   charactersIgnoringModifiers:text
+                   charactersIgnoringModifiers:ignoring
                                      isARepeat:NO
                                        keyCode:key_code];
     [window sendEvent:event];
+}
+
+void dd_fixture_key_mods(void *view, const char *chars, unsigned short key_code,
+                         unsigned long mods) {
+    dd_fixture_key_mods_impl(view, chars, key_code, mods);
+}
+
+void dd_fixture_set_pasteboard(const char *utf8) {
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    NSString *text = dd_fixture_text(utf8);
+    if (text.length > 0) {
+        [board setString:text forType:NSPasteboardTypeString];
+    }
+}
+
+void dd_fixture_pasteboard(char *out, size_t out_size) {
+    NSString *text = [[NSPasteboard generalPasteboard]
+        stringForType:NSPasteboardTypeString] ?: @"";
+    const char *utf8 = text.UTF8String ?: "";
+    if (out && out_size > 0) {
+        strncpy(out, utf8, out_size - 1);
+        out[out_size - 1] = '\0';
+    }
 }
 
 void dd_fixture_insert(void *view, const char *utf8, size_t location, size_t length) {

@@ -350,6 +350,11 @@ impl Surfaces for Panels {
         self.call(move |windows| windows.set_input_caret(&draft, caret))
     }
 
+    fn set_clipboard(&mut self, text: &str) -> ResultOf<()> {
+        super::macos::settings::set_clipboard(text);
+        Ok(())
+    }
+
     fn poll(&mut self) -> Result<Vec<UiInput>, OverlayError> {
         self.call(|windows| Ok(std::mem::take(&mut windows.events)))
     }

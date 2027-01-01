@@ -69,6 +69,14 @@ const INPUT_LEFT: i32 = 5;
 const INPUT_RIGHT: i32 = 6;
 const INPUT_HOME: i32 = 7;
 const INPUT_END: i32 = 8;
+const INPUT_COPY: i32 = 9;
+const INPUT_CUT: i32 = 10;
+const INPUT_SELECT_ALL: i32 = 11;
+const INPUT_PASTE: i32 = 12;
+const INPUT_SHIFT_LEFT: i32 = 13;
+const INPUT_SHIFT_RIGHT: i32 = 14;
+const INPUT_SHIFT_HOME: i32 = 15;
+const INPUT_SHIFT_END: i32 = 16;
 
 #[repr(C)]
 #[derive(Default)]
@@ -1001,6 +1009,14 @@ impl Windows {
                     INPUT_RIGHT => self.events.push(UiInput::CaretStep(1)),
                     INPUT_HOME => self.events.push(UiInput::Caret(0)),
                     INPUT_END => self.events.push(UiInput::Caret(usize::MAX)),
+                    INPUT_COPY => self.events.push(UiInput::Copy),
+                    INPUT_CUT => self.events.push(UiInput::Cut),
+                    INPUT_SELECT_ALL => self.events.push(UiInput::SelectAll),
+                    INPUT_PASTE => self.events.push(UiInput::Paste(text_to_string(text))),
+                    INPUT_SHIFT_LEFT => self.events.push(UiInput::ExtendCaret(-1)),
+                    INPUT_SHIFT_RIGHT => self.events.push(UiInput::ExtendCaret(1)),
+                    INPUT_SHIFT_HOME => self.events.push(UiInput::ExtendCaretTo(0)),
+                    INPUT_SHIFT_END => self.events.push(UiInput::ExtendCaretTo(usize::MAX)),
                     _ => {}
                 }
             }

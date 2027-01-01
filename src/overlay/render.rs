@@ -411,6 +411,40 @@ pub(super) fn draw_text(
     width
 }
 
+/// Draw one line without truncating for an ellipsis: the caller already chose
+/// the visible substring and clips it to `b`. Used by the editing field so a
+/// long draft never drops its last character behind an ellipsis.
+fn draw_text_clipped(
+    (fonts, cache): (&mut FontSystem, &mut SwashCache),
+    pixels: &mut Pixmap,
+    b: Rect,
+    text: &str,
+    color: Color,
+    style: (f32, Weight, Align),
+) -> i32 {
+    if b.width == 0 || b.height == 0 || text.is_empty() {
+        return 0;
+    }
+    let (size, weight, align) = style;
+    let mut buffer = Buffer::new_empty(Metrics::new(size, b.height as f32));
+    buffer.set_size(Some(b.width as f32), Some(b.height as f32));
+    buffer.set_wrap(Wrap::None);
+    buffer.set_ellipsize(Ellipsize::None);
+    buffer.set_text(
+        text.lines().next().unwrap_or_default(),
+        &Attrs::new().weight(weight),
+        Shaping::Advanced,
+        Some(align),
+    );
+    buffer.shape_until_scroll(fonts, false);
+    let width = buffer
+        .layout_runs()
+        .next()
+        .map_or(0, |r| r.line_w.ceil() as i32);
+    draw_buffer((fonts, cache), pixels, b, color, &mut buffer);
+    width
+}
+
 fn wrap_text(
     fonts: &mut FontSystem,
     text: &str,
@@ -482,6 +516,28 @@ fn caret_boundaries(fonts: &mut FontSystem, text: &str, size: f32) -> Vec<(usize
     }
     out.sort_by_key(|b| b.0);
     out
+}
+
+/// The drawing window for the editing field: the first boundary at or after
+/// `off` anchors the line so the tail always fits inside `width`, and the last
+/// boundary that ends within that width is the exclusive end character.
+fn visible_editor_window(
+    bounds: &[(usize, f32)],
+    off: f32,
+    width: f32,
+) -> (f32, usize, usize) {
+    let start = bounds
+        .iter()
+        .position(|b| b.1 >= off - 0.01)
+        .unwrap_or(bounds.len().saturating_sub(1));
+    let base_x = bounds[start].1;
+    let first_char = bounds[start].0;
+    let end_char = bounds
+        .iter()
+        .rev()
+        .find(|b| b.1 <= base_x + width + 0.01)
+        .map_or(first_char, |b| b.0);
+    (base_x, first_char, end_char.max(first_char))
 }
 
 /// X offset of the caret placed before character `index`.
@@ -563,6 +619,17 @@ impl Renderer {
             style,
             keep_end,
         )
+    }
+
+    fn text_clipped(
+        &mut self,
+        pixels: &mut Pixmap,
+        b: Rect,
+        text: &str,
+        color: Color,
+        style: (f32, Weight, Align),
+    ) -> i32 {
+        draw_text_clipped((&mut self.fonts, &mut self.cache), pixels, b, text, color, style)
     }
 
     #[cfg(test)]
@@ -1085,6 +1152,7 @@ impl Renderer {
             None,
             false,
             command.chars().count(),
+            None,
         )
     }
 
@@ -1117,6 +1185,7 @@ impl Renderer {
         speaking: Option<f32>,
         voice: bool,
         caret: usize,
+        selection: Option<(usize, usize)>,
     ) -> Result<Pixmap, OverlayError> {
         use MsgKey::*;
         self.caret = None;
@@ -1288,30 +1357,46 @@ impl Renderer {
                         if total <= width {
                             off = 0.;
                         }
-                        // Start drawing at the last character boundary at or
-                        // before the scroll offset so glyphs line up exactly
-                        // with their full-text x coordinates.
-                        let start = bounds.iter().rposition(|b| b.1 <= off + 0.01).unwrap_or(0);
-                        let base_x = bounds[start].1;
-                        let first_char = bounds[start].0;
-                        let end_char = bounds
-                            .iter()
-                            .rev()
-                            .find(|b| b.1 <= base_x + width + 0.01)
-                            .map_or(0, |b| b.0);
+                        // Start drawing at the FIRST boundary at or after the
+                        // scroll offset (ceil, not floor): flooring would shift
+                        // the line left by up to one glyph and push the last
+                        // character past the right edge, where it was dropped.
+                        let (base_x, first_char, end_char) =
+                            visible_editor_window(&bounds, off, width);
                         let chars: Vec<char> = command.chars().collect();
                         let shown: String = chars
                             [first_char.min(chars.len())..end_char.min(chars.len())]
                             .iter()
                             .collect();
+                        if let Some((sel_start, sel_end)) = selection
+                            && sel_end > sel_start
+                        {
+                            let x0 = boundary_x(&bounds, sel_start).max(base_x);
+                            let x1 = boundary_x(&bounds, sel_end).min(base_x + width);
+                            if x1 > x0 {
+                                let left = r.x as f32 + (x0 - base_x);
+                                let right = r.x as f32 + (x1 - base_x);
+                                let top = r.y as f32;
+                                let height = r.height as f32;
+                                if let Some(rect) =
+                                    tiny_skia::Rect::from_ltrb(left, top, right, top + height)
+                                {
+                                    p.fill_rect(
+                                        rect,
+                                        &paint(alpha(ACCENT, 0.38)),
+                                        Transform::identity(),
+                                        None,
+                                    );
+                                }
+                            }
+                        }
                         self.editor_scroll = base_x;
-                        self.text(
+                        self.text_clipped(
                             &mut p,
                             r,
                             &shown,
                             INK,
                             (size, Weight::NORMAL, Align::Left),
-                            false,
                         );
                         caret_x = (r.x as f32 + (caret_abs - base_x))
                             .clamp(r.x as f32, (r.x + r.width as i32 - 1).max(r.x) as f32);
@@ -2095,7 +2180,7 @@ mod tests {
             // The native HUD copies the mic setting onto the layout after layout.
             layout.muted = muted;
             renderer
-                .pill_with_reason(&scene.pill, &layout, "", None, None, None, false, 0)
+                .pill_with_reason(&scene.pill, &layout, "", None, None, None, false, 0, None)
                 .unwrap()
         };
         // A muted pill reports the missing speech profile; an enabled one keeps Ready.
@@ -2132,7 +2217,7 @@ mod tests {
             &mut renderer.fonts,
         );
         let plain_pixels = renderer
-            .pill_with_reason(&scene.pill, &plain, "", None, None, None, false, 0)
+            .pill_with_reason(&scene.pill, &plain, "", None, None, None, false, 0, None)
             .unwrap();
         let reason = "Model transport failed: HTTP request failed (timed out)";
         let detailed = PillLayout::live_with_fonts(
@@ -2153,6 +2238,7 @@ mod tests {
                 None,
                 false,
                 0,
+                None,
             )
             .unwrap();
         assert_ne!(plain_pixels.data(), detailed_pixels.data());
@@ -2170,11 +2256,90 @@ mod tests {
             &mut renderer.fonts,
         );
         let running_pixels = renderer
-            .pill_with_reason(&scene.pill, &running, "", None, None, None, false, 0)
+            .pill_with_reason(&scene.pill, &running, "", None, None, None, false, 0, None)
             .unwrap();
         assert_eq!(running.reason, None);
         assert_eq!(running_pixels.width(), running.bounds.width);
         let _ = plain;
+    }
+
+    #[test]
+    fn visible_editor_window_keeps_the_last_character_inside_the_field() {
+        // Boundaries for 6 glyphs, 10 px each, then a wider tail.
+        let bounds = vec![
+            (0, 0.),
+            (1, 10.),
+            (2, 20.),
+            (3, 30.),
+            (4, 40.),
+            (5, 50.),
+            (6, 60.),
+        ];
+        // Offset 0: everything fits.
+        assert_eq!(visible_editor_window(&bounds, 0., 60.), (0., 0, 6));
+        // Offset 25: first boundary at or after 25 is 30 (glyph 3), so the
+        // window starts at 30 and the tail (30..60) still fits exactly.
+        let (base, first, end) = visible_editor_window(&bounds, 25., 30.);
+        assert_eq!((base, first, end), (30., 3, 6));
+        // Flooring to 20 would have produced a 30px window that ends at 50 and
+        // dropped character 6 (60): the original bug. Ceiling avoids it.
+        assert!(60. - base <= 30. + 0.01);
+    }
+
+    #[test]
+    fn editor_selection_draws_over_the_text_without_moving_the_caret() {
+        let mut renderer = Renderer::new();
+        let host = Rect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        };
+        let scene = Scene {
+            revision: 1,
+            bounds: host,
+            shapes: vec![],
+            pill: PillState::Editing,
+        };
+        let layout = PillLayout::live_with_fonts(
+            &scene,
+            host,
+            HudOptions::default(),
+            &HudPresentation::None,
+            None,
+            &mut renderer.fonts,
+        );
+        let editor = layout.editor.unwrap();
+        let plain = renderer
+            .pill_with_reason(
+                &PillState::Editing,
+                &layout,
+                "hello",
+                None,
+                None,
+                None,
+                false,
+                5,
+                None,
+            )
+            .unwrap();
+        let selected = renderer
+            .pill_with_reason(
+                &PillState::Editing,
+                &layout,
+                "hello",
+                None,
+                None,
+                None,
+                false,
+                5,
+                Some((0, 5)),
+            )
+            .unwrap();
+        assert_ne!(plain.data(), selected.data(), "selection paints a highlight");
+        // The caret stays at the end of the draft in both frames.
+        let caret = renderer.caret.unwrap();
+        assert!(caret.x >= editor.x && caret.x <= editor.x + editor.width as i32);
     }
 
     #[test]
@@ -2254,6 +2419,7 @@ mod tests {
                     speaking,
                     voice,
                     0,
+                    None,
                 )
                 .unwrap()
         };
@@ -2275,6 +2441,7 @@ mod tests {
                 Some(0.19),
                 false,
                 0,
+                None,
             )
             .unwrap();
         // A voice running turn draws the three bars (never the filled vermilion

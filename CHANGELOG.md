@@ -6,6 +6,23 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.28 — 2027-01-02
+
+命令输入框增加复制、粘贴、全选、剪切；输入超过可视宽度时不再丢最后一个字。
+
+### 文字操作（HUD 命令输入框）
+- **选区**：`Shift+←/→/Home/End`（macOS 也支持在输入框内拖动鼠标，Windows 与 X11 支持 Shift+方向键/Home/End）扩展或收缩选区；鼠标点击输入框或普通方向键会收拢选区；选区以橙色半透明高亮绘制在文字下方，光标仍跟随插入点，选区不改变输入法合成状态。
+- **快捷键**：`Cmd/⌘+C / V / X / A`（macOS）与 `Ctrl+C / V / X / A`（Windows、X11）分别执行复制、粘贴、剪切、全选；只读命令输入框、合成输入法时这些快捷键仍交给输入法，不会被抢走。
+- **语义**：复制在有选区时复制选区，无选区时复制整段草稿；剪切复制后删除选区；粘贴把系统剪贴板文本插到光标处（替换选区，换行与制表符折成空格）；全选把选区设为整段；粘贴到空输入框也能正常落字。
+- **跨平台剪贴板**：macOS 用 `NSPasteboard` 读写（经 `input.m` 的 `DD_INPUT_PASTE` 事件与 `set_clipboard`）；Windows 用 `OpenClipboard/GetClipboardData/SetClipboardData`（`CF_UNICODETEXT`，已为 `windows-sys` 开启 `Win32_System_DataExchange` + `Win32_System_Memory`）；X11 认领 `CLIPBOARD` 并应答其他程序的 `SelectionRequest`，`Ctrl+V` 通过 `convert_selection`/`SelectionNotify` 读取。
+- **与输入法兼容**：输入法合成期间 Ctrl/Cmd 快捷键与选区命令不拦截，仍由输入法处理；`Undo` 不做（输入框无历史栈）。
+
+### 输入超过可视宽度不再丢最后一字
+- **根因**：编辑框水平滚动起点用了「≤ 偏移的最后边界」（向下取整），绘制起点会向左偏最多一个字宽，导致右端可绘制宽度变短，末尾字符被 `draw_text` 裁掉/省略；加上滚动后仍在用会省略号截断的绘制函数，最后一字就看不见了。
+- **修复**：抽出 `visible_editor_window()`：起点改为「≥ 偏移的第一个边界」（向上取整），尾部按 `base_x + width` 精确取整；编辑框文字改用 `draw_text_clipped()` 不启用省略号，直接裁到文本框，长文本滚到末尾时最后一个字完整可见。`editor_index` 的点击定位继续使用同一 `editor_scroll` 偏移。
+- 单测：`render.rs` 新增 `visible_editor_window_keeps_the_last_character_inside_the_field`、`editor_selection_draws_over_the_text_without_moving_the_caret`；`native/tests.rs` 新增 `selection_copy_cut_paste_and_select_all_edit_the_draft`、`clipboard_events_are_ignored_outside_the_editor`、`extend_caret_clamps_like_the_plain_caret`；`native_macos_suite.rs` 新增 3 项（Cmd 快捷键事件、合成期间不抢快捷键、剪贴板夹具）。
+- 不改默认行为：未编辑时不处理这些事件，命令提交路径不变。
+
 ## v0.7.27 — 2027-01-01
 
 多行文本（数学题进备忘录）不再要求确认，确认后的文本也能真正落到屏幕上。

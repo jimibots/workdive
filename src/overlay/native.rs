@@ -91,6 +91,19 @@ pub(super) enum UiInput {
     /// Move the insertion point by this many characters (arrows; a negative
     /// step moves left). Clamped to the draft.
     CaretStep(isize),
+    /// Shift + arrow: move the insertion point while extending the selection
+    /// from the original anchor.
+    ExtendCaret(isize),
+    /// Shift + Home / End (or Shift-click): extend the selection to an index.
+    ExtendCaretTo(usize),
+    /// Select the whole draft.
+    SelectAll,
+    /// Copy the selection (or the whole draft when nothing is selected).
+    Copy,
+    /// Copy the selection to the clipboard, then delete it.
+    Cut,
+    /// Paste clipboard text at the insertion point, replacing any selection.
+    Paste(String),
     /// Delete the character after the insertion point (forward delete).
     Delete,
     /// Full committed draft snapshot from a platform input method (UTF-8).
@@ -580,6 +593,9 @@ struct Hud<S> {
     /// (0 = before the first character, `command.chars().count()` = at the
     /// end). A click inside the editing pill moves it; typing inserts there.
     caret: usize,
+    /// Selection anchor (character index). When set and different from
+    /// `caret`, the range between them is selected.
+    anchor: Option<usize>,
     /// Input-method composition preview shown after the draft.
     marked: String,
     /// Rendered editor caret (pill-local pixels) for IME candidate placement.
@@ -657,6 +673,7 @@ impl<S: Surfaces> Hud<S> {
             focused_editing: false,
             command: String::new(),
             caret: 0,
+            anchor: None,
             marked: String::new(),
             editor_caret: None,
             countdown: None,
@@ -1302,6 +1319,7 @@ impl<S: Surfaces> Hud<S> {
             if !self.desired_editing {
                 self.command.clear();
                 self.caret = 0;
+                self.anchor = None;
                 self.marked.clear();
                 self.editor_caret = None;
             }
@@ -1404,6 +1422,7 @@ impl<S: Surfaces> Hud<S> {
         // Publish before borrowing the layout: readers never see the pill's
         // transcript rows until the frame that draws them.
         self.publish_transcript(state);
+        let selection = self.selection();
         let layout = self.layout.as_mut().unwrap();
         if self.animation.partial.is_empty() || compact {
             self.expanding_since = None;
@@ -1489,6 +1508,7 @@ impl<S: Surfaces> Hud<S> {
                 speaking_now,
                 voice_turn,
                 visual_caret,
+                selection,
             )?);
             self.editor_caret = self.renderer.caret;
         }
@@ -1583,59 +1603,168 @@ impl<S: Surfaces> Hud<S> {
         Ok(())
     }
 
-    /// Insert text at the current caret, advancing the caret past it so the
-    /// next keystroke continues from the same place.
+    /// Sorted selection range in character indices, if a non-empty range is
+    /// selected.
+    fn selection(&self) -> Option<(usize, usize)> {
+        if !self.marked.is_empty() {
+            return None;
+        }
+        let count = self.command.chars().count();
+        let caret = self.caret.min(count);
+        let anchor = self.anchor?.min(count);
+        (anchor != caret).then(|| (anchor.min(caret), anchor.max(caret)))
+    }
+
+    fn byte_of(&self, char_index: usize) -> usize {
+        self.command
+            .char_indices()
+            .nth(char_index)
+            .map_or(self.command.len(), |(i, _)| i)
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let (start, end) = self.selection()?;
+        Some(
+            self.command
+                .chars()
+                .skip(start)
+                .take(end - start)
+                .collect(),
+        )
+    }
+
+    /// Delete the selected range and place the caret at its start.
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selection() else {
+            return false;
+        };
+        let (a, b) = (self.byte_of(start), self.byte_of(end));
+        self.command.replace_range(a..b, "");
+        self.caret = start;
+        self.anchor = None;
+        true
+    }
+
+    /// Insert text at the current caret (replacing a selection), advancing the
+    /// caret past it so the next keystroke continues from the same place.
     fn insert_at_caret(&mut self, text: &str) {
+        self.delete_selection();
         let count = self.command.chars().count();
         let at = self.caret.min(count);
-        let byte = self
-            .command
-            .char_indices()
-            .nth(at)
-            .map_or(self.command.len(), |(i, _)| i);
+        let byte = self.byte_of(at);
         self.command.insert_str(byte, text);
         self.caret = at + text.chars().count();
+        self.anchor = None;
         let _ = self.windows.sync_edit_caret(&self.command, self.caret);
     }
 
+    /// Move the caret by `step` characters while extending the selection.
+    fn extend_caret(&mut self, step: isize) {
+        let count = self.command.chars().count() as isize;
+        let anchor = self.anchor.unwrap_or(self.caret).min(count as usize);
+        let next = (self.caret as isize + step).clamp(0, count) as usize;
+        self.anchor = Some(anchor);
+        self.caret = next;
+        if self.anchor == Some(self.caret) {
+            self.anchor = None;
+        }
+        let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+    }
+
+    fn extend_caret_to(&mut self, index: usize) {
+        let count = self.command.chars().count();
+        let anchor = self.anchor.unwrap_or(self.caret).min(count);
+        let next = if index == usize::MAX { count } else { index.min(count) };
+        self.anchor = Some(anchor);
+        self.caret = next;
+        if self.anchor == Some(self.caret) {
+            self.anchor = None;
+        }
+        let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+    }
+
+    fn select_all(&mut self) {
+        let count = self.command.chars().count();
+        if count == 0 {
+            self.anchor = None;
+            self.caret = 0;
+            return;
+        }
+        self.anchor = Some(0);
+        self.caret = count;
+        let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+    }
+
+    /// Copy the selected text (or the whole draft when nothing is selected).
+    fn copy(&mut self) -> bool {
+        let text = self
+            .selected_text()
+            .unwrap_or_else(|| self.command.clone());
+        if text.is_empty() {
+            return false;
+        }
+        let _ = self.windows.set_clipboard(&text);
+        true
+    }
+
+    fn cut(&mut self) -> bool {
+        let Some(_) = self.selected_text() else {
+            return false;
+        };
+        self.copy();
+        self.delete_selection();
+        let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+        true
+    }
+
+    fn paste(&mut self, text: &str) -> bool {
+        let text: String = text
+            .chars()
+            .map(|c| match c {
+                '\r' | '\n' | '\t' => ' ',
+                c if c.is_control() => ' ',
+                c => c,
+            })
+            .collect();
+        if text.is_empty() {
+            return false;
+        }
+        self.insert_at_caret(&text);
+        true
+    }
+
     fn backspace_at_caret(&mut self) {
+        if self.delete_selection() {
+            let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+            return;
+        }
         let count = self.command.chars().count();
         let at = self.caret.min(count);
         if at == 0 {
             return;
         }
-        let start = self
-            .command
-            .char_indices()
-            .nth(at - 1)
-            .map_or(0, |(i, _)| i);
-        let end = self
-            .command
-            .char_indices()
-            .nth(at)
-            .map_or(self.command.len(), |(i, _)| i);
+        let start = self.byte_of(at - 1);
+        let end = self.byte_of(at);
         self.command.replace_range(start..end, "");
         self.caret = at - 1;
+        self.anchor = None;
         let _ = self.windows.sync_edit_caret(&self.command, self.caret);
     }
 
     fn delete_at_caret(&mut self) {
+        if self.delete_selection() {
+            let _ = self.windows.sync_edit_caret(&self.command, self.caret);
+            return;
+        }
         let count = self.command.chars().count();
         let at = self.caret.min(count);
         if at >= count {
             return;
         }
-        let start = self
-            .command
-            .char_indices()
-            .nth(at)
-            .map_or(self.command.len(), |(i, _)| i);
-        let end = self
-            .command
-            .char_indices()
-            .nth(at + 1)
-            .map_or(self.command.len(), |(i, _)| i);
+        let start = self.byte_of(at);
+        let end = self.byte_of(at + 1);
         self.command.replace_range(start..end, "");
+        self.anchor = None;
         let _ = self.windows.sync_edit_caret(&self.command, self.caret);
     }
 
@@ -1657,10 +1786,11 @@ impl<S: Surfaces> Hud<S> {
             .renderer
             .editor_index(editor, layout.scale, &text, local.0);
         let index = index.min(self.command.chars().count());
-        if index == self.caret {
+        if index == self.caret && self.anchor.is_none() {
             return false;
         }
         self.caret = index;
+        self.anchor = None;
         let _ = self.windows.sync_edit_caret(&self.command, index);
         true
     }
@@ -1668,6 +1798,7 @@ impl<S: Surfaces> Hud<S> {
     fn finish_edit(&mut self) -> ResultOf<String> {
         self.desired_editing = false;
         self.caret = 0;
+        self.anchor = None;
         self.marked.clear();
         self.editor_caret = None;
         self.set_focus(false)?;
@@ -2054,8 +2185,9 @@ impl<S: Surfaces> Hud<S> {
                 UiInput::Caret(index) if self.desired_editing => {
                     let end = self.command.chars().count();
                     let next = index.min(end);
-                    if self.caret != next || !self.marked.is_empty() {
+                    if self.caret != next || self.anchor.is_some() || !self.marked.is_empty() {
                         self.caret = next;
+                        self.anchor = None;
                         self.marked.clear();
                         let _ = self.windows.sync_edit_caret(&self.command, next);
                         repaint = true;
@@ -2065,8 +2197,9 @@ impl<S: Surfaces> Hud<S> {
                     // The IME moved its own caret (click, delete); mirror it
                     // by UTF-16 offset converted to a character index.
                     let next = utf16_to_char_index(&self.command, index);
-                    if self.caret != next {
+                    if self.caret != next || self.anchor.is_some() {
                         self.caret = next;
+                        self.anchor = None;
                         repaint = true;
                     }
                 }
@@ -2078,6 +2211,7 @@ impl<S: Surfaces> Hud<S> {
                         // `Select` right after this snapshot.
                         self.command = next;
                         self.caret = self.caret.min(self.command.chars().count());
+                        self.anchor = None;
                         repaint = true;
                     }
                 }
@@ -2099,10 +2233,44 @@ impl<S: Surfaces> Hud<S> {
                     // the new caret instead of the old one.
                     let count = self.command.chars().count() as isize;
                     let next = (self.caret as isize + step).clamp(0, count) as usize;
-                    if self.caret != next || !self.marked.is_empty() {
+                    if self.caret != next || self.anchor.is_some() || !self.marked.is_empty() {
                         self.caret = next;
+                        self.anchor = None;
                         self.marked.clear();
                         let _ = self.windows.sync_edit_caret(&self.command, next);
+                        repaint = true;
+                    }
+                }
+                UiInput::ExtendCaret(step) if self.desired_editing => {
+                    if self.marked.is_empty() {
+                        self.extend_caret(step);
+                        repaint = true;
+                    }
+                }
+                UiInput::ExtendCaretTo(index) if self.desired_editing => {
+                    if self.marked.is_empty() {
+                        self.extend_caret_to(index);
+                        repaint = true;
+                    }
+                }
+                UiInput::SelectAll if self.desired_editing => {
+                    if self.marked.is_empty() {
+                        self.select_all();
+                        repaint = true;
+                    }
+                }
+                UiInput::Copy if self.desired_editing => {
+                    if self.marked.is_empty() {
+                        self.copy();
+                    }
+                }
+                UiInput::Cut if self.desired_editing => {
+                    if self.marked.is_empty() && self.cut() {
+                        repaint = true;
+                    }
+                }
+                UiInput::Paste(text) if self.desired_editing => {
+                    if self.marked.is_empty() && self.paste(&text) {
                         repaint = true;
                     }
                 }

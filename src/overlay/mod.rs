@@ -351,6 +351,10 @@ trait Surfaces {
     fn sync_edit_caret(&mut self, _draft: &str, _caret: usize) -> ResultOf<()> {
         Ok(())
     }
+    /// Place text on the system clipboard (copy/cut in the command field).
+    fn set_clipboard(&mut self, _text: &str) -> ResultOf<()> {
+        Ok(())
+    }
     #[cfg(target_os = "linux")]
     fn set_visibility_hook(&mut self, _hook: crate::desktop::x11::HideHook) -> ResultOf<()> {
         Ok(())

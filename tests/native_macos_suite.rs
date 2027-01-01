@@ -411,6 +411,14 @@ mod ime {
         fn dd_fixture_set_draft(handle: *mut std::ffi::c_void, utf8: *const c_char);
         fn dd_fixture_set_insertion(handle: *mut std::ffi::c_void, utf16: usize);
         fn dd_fixture_draft(handle: *mut std::ffi::c_void, out: *mut c_char, out_size: usize);
+        fn dd_fixture_key_mods(
+            handle: *mut std::ffi::c_void,
+            chars: *const c_char,
+            key_code: u16,
+            mods: std::ffi::c_ulong,
+        );
+        fn dd_fixture_set_pasteboard(utf8: *const c_char);
+        fn dd_fixture_pasteboard(out: *mut c_char, out_size: usize);
     }
 
     const NO_RANGE: usize = usize::MAX;
@@ -796,5 +804,69 @@ mod ime {
             "abcd"
         );
         unsafe { dd_fixture_view_release(v) };
+    }
+    #[test]
+    fn command_shortcuts_emit_editing_events_and_cmd_v_reads_the_pasteboard() {
+        const CMD: std::ffi::c_ulong = 1 << 20; // NSEventModifierFlagCommand
+        const SHIFT: std::ffi::c_ulong = 1 << 17; // NSEventModifierFlagShift
+        let v = view();
+        insert(v, "hello", None);
+        let _ = pop(v);
+        let key = |chars: &str, code: u16, mods: std::ffi::c_ulong| {
+            let c = CString::new(chars).unwrap();
+            unsafe { dd_fixture_key_mods(v, c.as_ptr(), code, mods) };
+        };
+        // Cmd+A, Cmd+C, Cmd+X and Cmd+V become explicit editing events.
+        key("a", 0, CMD);
+        assert_eq!(pop(v), vec![(11, "".into())]);
+        key("c", 8, CMD);
+        assert_eq!(pop(v), vec![(9, "".into())]);
+        key("x", 7, CMD);
+        assert_eq!(pop(v), vec![(10, "".into())]);
+        let pasted = CString::new("pasted text").unwrap();
+        unsafe { dd_fixture_set_pasteboard(pasted.as_ptr()) };
+        key("v", 9, CMD);
+        assert_eq!(pop(v), vec![(12, "pasted text".into())]);
+        // Shift+arrows extend the selection instead of moving the caret.
+        key("", 123, SHIFT);
+        assert_eq!(pop(v), vec![(13, "".into())]);
+        key("", 124, SHIFT);
+        assert_eq!(pop(v), vec![(14, "".into())]);
+        key("", 115, SHIFT);
+        assert_eq!(pop(v), vec![(15, "".into())]);
+        key("", 119, SHIFT);
+        assert_eq!(pop(v), vec![(16, "".into())]);
+        // Plain arrows still move the caret.
+        key("", 123, 0);
+        assert_eq!(pop(v), vec![(5, "".into())]);
+        unsafe { dd_fixture_view_release(v) };
+    }
+
+    #[test]
+    fn editing_shortcuts_are_ignored_while_a_composition_is_active() {
+        const CMD: std::ffi::c_ulong = 1 << 20;
+        let v = view();
+        mark(v, "ni", 2);
+        let _ = pop(v);
+        let c = CString::new("a").unwrap();
+        unsafe { dd_fixture_key_mods(v, c.as_ptr(), 0, CMD) };
+        let events = pop(v);
+        assert!(
+            !events.iter().any(|(kind, _)| *kind == 11),
+            "Cmd+A during composition must reach the IME, not select all: {events:?}"
+        );
+        unsafe { dd_fixture_view_release(v) };
+    }
+
+    #[test]
+    fn pasteboard_helper_preserves_utf8_text() {
+        let text = CString::new("你好 workdive").unwrap();
+        unsafe { dd_fixture_set_pasteboard(text.as_ptr()) };
+        let mut out = [0i8; 64];
+        unsafe { dd_fixture_pasteboard(out.as_mut_ptr(), 64) };
+        assert_eq!(
+            unsafe { CStr::from_ptr(out.as_ptr()) }.to_string_lossy(),
+            "你好 workdive"
+        );
     }
 }

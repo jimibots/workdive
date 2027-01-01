@@ -257,6 +257,7 @@ impl FakeOverlay {
                 None,
                 false,
                 0,
+                None,
             )?
         };
         Ok(Some(RenderedScene {
