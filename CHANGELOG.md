@@ -6,6 +6,16 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.26 — 2027-01-01
+
+修复绘图场景下 `inspect` 被多余参数拒绝的问题。
+
+### 修复
+- **`inspect` 只读工具容忍未声明字段**：模型在 `inspect` 里附带 `reason`、`note` 等未声明字段时，不再整批拒绝（原报错 `Unexpected tool argument. Use only declared fields.`，`args={"extra_fields":1}`），直接忽略多余字段继续执行。`inspect` 不移动指针、不输入文字，多余字段无法改变行为；Grounded 模式下夹带坐标（`target` 里同时有 `query` 和 `point`）仍按 `TARGET_MODE_MISMATCH` 拒绝。
+- **`inspect` 接受顶层 `query` 别名**：模型把查询写成 `{"query":"..."}` 而不是 `{"target":{"query":"..."}}` 时，按 `target` 解析，命名控件查找照常生效。
+- **其他工具的报错列出允许字段**：`click` / `action_block` 等有副作用的工具仍严格校验，报错文案从 `Unexpected tool argument. Use only declared fields.` 改为附带该工具声明的字段清单（如 `target, button, count, finish_on_success`），便于模型一次改正。
+- 单测 `tools::tests::inspect_ignores_undeclared_fields_while_actions_still_reject_them`。
+
 ## v0.7.25 — 2026-12-31
 
 P0 四项落地：语义文本等待（`wait_for` / `wait_gone`）、帧去重、本地表证明谓词、帧泵默认开启 + 忙屏跳过。全部在 `[control]` 下可单开关关闭。

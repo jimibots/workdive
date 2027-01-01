@@ -507,6 +507,14 @@ fn check_mode(motor: super::MotorMode, name: &str, args: &Value) -> Result<(), T
 }
 
 fn check_fields(name: &str, args: &Value, chat: bool) -> Result<(), ModelError> {
+    // `inspect` only reads the screen: a stray field (for example a note or
+    // reason a model adds alongside its intent) cannot change what it does,
+    // so it is ignored instead of failing the whole turn. Every action that
+    // can move the pointer or type keeps strict declared fields, where an
+    // undeclared coordinate next to a valid target would be a safety issue.
+    if name == "inspect" {
+        return Ok(());
+    }
     // Top-level keys do not vary with motor mode.
     static SCHEMAS: LazyLock<Vec<Value>> =
         LazyLock::new(|| declarations(super::MotorMode::Unspecified));
@@ -514,15 +522,25 @@ fn check_fields(name: &str, args: &Value, chat: bool) -> Result<(), ModelError> 
         .iter()
         .find(|tool| tool["name"] == name)
         .ok_or_else(|| invalid("Unknown desktop tool"))?;
+    let declared = schema["parameters"]["properties"]
+        .as_object()
+        .map(|properties| {
+            properties
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
     if args.as_object().is_some_and(|args| {
         args.keys().any(|key| {
             !(chat && key == "finish_on_success")
                 && schema["parameters"]["properties"].get(key).is_none()
         })
     }) {
-        return Err(invalid(
-            "Unexpected tool argument. Use only declared fields.",
-        ));
+        return Err(invalid(format!(
+            "Unexpected tool argument. Use only declared fields ({declared})."
+        )));
     }
     Ok(())
 }
@@ -1012,13 +1030,17 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
                 invalid(r#"chord must be an array of key names, e.g. ["Ctrl","L"]"#)
             })?,
         },
-        "inspect" => Action::Inspect {
-            target: args
+        "inspect" => {
+            // Models sometimes flatten the query to the top level; accept it
+            // as the target so the named-control lookup still happens.
+            let raw = args
                 .get("target")
                 .filter(|v| !v.is_null())
-                .map(|v| target(v, "target"))
-                .transpose()?,
-        },
+                .or_else(|| args.get("query").filter(|v| !v.is_null()));
+            Action::Inspect {
+                target: raw.map(|v| target(v, "target")).transpose()?,
+            }
+        }
         "circle" => Action::Circle {
             center: point(&args["center"], "center")?,
             radius_px: positive_f64(&args["radius_px"], "radius_px")?,
@@ -1429,6 +1451,43 @@ mod tests {
         assert!(
             err.to_string().contains("shapes[0]") && !err.to_string().contains("PRIVATE"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn inspect_ignores_undeclared_fields_while_actions_still_reject_them() {
+        // A read-only inspect succeeds even when the model adds a stray field.
+        for args in [
+            json!({}),
+            json!({"target":"Save"}),
+            json!({"target":"Save","reason":"check the canvas"}),
+            json!({"target":{"query":"Save"},"note":"extra"}),
+        ] {
+            let parsed = checked(super::super::MotorMode::Unspecified, "inspect", args, true)
+                .unwrap_or_else(|e| panic!("inspect failed: {}", e.error));
+            assert!(matches!(parsed.0, Update::Ready(Action::Inspect { .. })));
+        }
+        // Grounded mode still refuses a coordinate smuggled into inspect.
+        let err = checked(
+            super::super::MotorMode::Grounded,
+            "inspect",
+            json!({"target":{"query":"Save","point":{"x":0.5,"y":0.5}}}),
+            true,
+        )
+        .expect_err("grounded inspect must reject coordinates");
+        assert!(err.is_target_mismatch(), "{}", err.error);
+        // Other tools keep strict fields and name what is allowed.
+        let err = checked(
+            super::super::MotorMode::Unspecified,
+            "click",
+            json!({"target":"OK","note":"extra"}),
+            true,
+        )
+        .expect_err("click must reject undeclared fields");
+        let message = err.error.to_string();
+        assert!(
+            message.contains("Unexpected tool argument") && message.contains("target"),
+            "{message}"
         );
     }
 

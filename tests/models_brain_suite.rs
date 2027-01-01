@@ -3918,7 +3918,7 @@ async fn chat_retries_rate_limit_and_unknown_field_then_reads_usage_after_stop()
         assert_eq!(second.json(), body);
         second
             .chat(
-                &[chat_tool("bad", "inspect", r#"{"invented":true}"#)],
+                &[chat_tool("bad", "click", r#"{"invented":true}"#)],
                 "tool_calls",
             )
             .await;
