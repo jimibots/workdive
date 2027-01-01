@@ -363,6 +363,9 @@ class AgentService : Service() {
         if (instance === this) instance = null
         scope.cancel()
         super.onDestroy()
+        // Re-arm the always-on wake listener once the turn (and its command
+        // window) is over and the microphone is free again.
+        WakeService.resumeIfArmed(applicationContext)
     }
 
     private fun notifyStatus(text: String) {

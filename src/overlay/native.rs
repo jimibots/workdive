@@ -1261,7 +1261,7 @@ impl<S: Surfaces> Hud<S> {
         options.scale = Some(chosen.scale_factor as f32);
         self.renderer.displays = displays;
         let reason = self.pause_reason(scene);
-        Ok(PillLayout::layout(
+        Ok(PillLayout::layout_with_wake(
             scene,
             dock,
             options,
@@ -1269,6 +1269,7 @@ impl<S: Surfaces> Hud<S> {
             reason.as_deref(),
             &mut self.renderer.fonts,
             self.windows.supports_confirmation(),
+            self.context.wake.as_deref(),
         ))
     }
 
@@ -1624,13 +1625,7 @@ impl<S: Surfaces> Hud<S> {
 
     fn selected_text(&self) -> Option<String> {
         let (start, end) = self.selection()?;
-        Some(
-            self.command
-                .chars()
-                .skip(start)
-                .take(end - start)
-                .collect(),
-        )
+        Some(self.command.chars().skip(start).take(end - start).collect())
     }
 
     /// Delete the selected range and place the caret at its start.
@@ -1674,7 +1669,11 @@ impl<S: Surfaces> Hud<S> {
     fn extend_caret_to(&mut self, index: usize) {
         let count = self.command.chars().count();
         let anchor = self.anchor.unwrap_or(self.caret).min(count);
-        let next = if index == usize::MAX { count } else { index.min(count) };
+        let next = if index == usize::MAX {
+            count
+        } else {
+            index.min(count)
+        };
         self.anchor = Some(anchor);
         self.caret = next;
         if self.anchor == Some(self.caret) {
@@ -1697,9 +1696,7 @@ impl<S: Surfaces> Hud<S> {
 
     /// Copy the selected text (or the whole draft when nothing is selected).
     fn copy(&mut self) -> bool {
-        let text = self
-            .selected_text()
-            .unwrap_or_else(|| self.command.clone());
+        let text = self.selected_text().unwrap_or_else(|| self.command.clone());
         if text.is_empty() {
             return false;
         }

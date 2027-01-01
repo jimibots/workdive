@@ -343,6 +343,95 @@ pub fn save_model_edit(path: &Path, edit: ModelEdit) -> io::Result<AppConfig> {
     Ok(updated)
 }
 
+/// Persist the `[wake]` section without rewriting untouched sections or
+/// comments. Turning the wake word on or off from the settings window also
+/// clears the legacy `[control] wake_enabled` switch so the two cannot fight
+/// after an upgrade. The resulting document is re-parsed and validated before
+/// it replaces the file.
+pub fn save_wake_settings(path: &Path, settings: &super::WakeSettings) -> io::Result<AppConfig> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let _guard = credentials::lock(path)?;
+    let source = match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => missing_file_default(),
+        other => other?,
+    };
+    let mut doc = source
+        .parse::<DocumentMut>()
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    if !super::is_v1(&doc) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Run `workdive config migrate --preview` before editing legacy configuration",
+        ));
+    }
+    AppConfig::from_toml_str(&source)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let control = doc
+        .entry("control")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    // Turn the legacy `[control] wake_enabled` switch off when the new
+    // section enables the wake word, so the two cannot disagree after an
+    // upgrade. Turning it off from the settings window leaves the legacy
+    // keys untouched (the new section is authoritative once `[wake]` exists).
+    if settings.enabled {
+        control.remove("wake_enabled");
+    }
+    let table = doc
+        .entry("wake")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    fn set(table: &mut dyn TableLike, key: &str, value: Value) {
+        let mut value = value;
+        if let Some(old) = table.get(key).and_then(Item::as_value) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        table.insert(key, Item::Value(value));
+    }
+    set(table, "enabled", Value::from(settings.enabled));
+    set(
+        table,
+        "engine",
+        Value::from(match settings.engine {
+            super::WakeEngine::Kws => "kws",
+            super::WakeEngine::Transcript => "transcript",
+        }),
+    );
+    set(
+        table,
+        "mode",
+        Value::from(match settings.mode {
+            super::WakeMode::WakeThenCommand => "wake_then_command",
+            super::WakeMode::SameUtterance => "same_utterance",
+        }),
+    );
+    let mut words = toml_edit::Array::new();
+    for word in &settings.words {
+        words.push(word.as_str());
+    }
+    set(table, "words", Value::Array(words));
+    set(
+        table,
+        "command_window_ms",
+        Value::from(settings.command_window_ms as i64),
+    );
+    set(
+        table,
+        "threshold",
+        Value::from(f64::from(settings.threshold)),
+    );
+    set(table, "score", Value::from(f64::from(settings.score)));
+    let output = doc.to_string();
+    let updated = AppConfig::from_toml_str(&output)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    credentials::replace(path, output.as_bytes())?;
+    Ok(updated)
+}
+
 /// Persist operator recording settings without rewriting untouched sections or comments.
 pub fn save_recording_settings(path: &Path, settings: &RecordingSettings) -> io::Result<AppConfig> {
     if let Some(dir) = path.parent() {

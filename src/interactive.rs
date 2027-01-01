@@ -153,6 +153,9 @@ pub async fn run(
                 SessionEvent::Input(source, text) => {
                     note(&transcript_line(source, &text));
                 }
+                SessionEvent::WakeWord(word) => {
+                    note(&format!("[wake] {word}"));
+                }
                 SessionEvent::Error(reason) if !interactive => return Err(reason.into()),
                 SessionEvent::Error(reason) => {
                     note(&reason);

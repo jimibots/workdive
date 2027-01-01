@@ -609,6 +609,13 @@ fn addressed<'a>(config: &ControlConfig, text: &'a str) -> Option<&'a str> {
     if !config.wake_enabled {
         return Some(text);
     }
+    // The acoustic gate (`engine = "kws"`, `mode = "wake_then_command"`)
+    // already confirmed the wake word before this transcript existed, so the
+    // instruction arrives without it. The legacy transcript-only wake still
+    // demands the word at the start of the sentence.
+    if !config.effective_wake().needs_prefix() {
+        return Some(text);
+    }
     let text = text.trim_start();
     let separator = |c: char| c.is_whitespace() || ",:，：!！".contains(c);
     config
@@ -1613,8 +1620,8 @@ impl Owner {
             partial_hint: None,
             stop,
             events: SPEECH_STOP.sync_scope(signal, || {
-                crate::models::speech::open_controlled(
-                    self.models.speech.as_ref(),
+                crate::models::speech::open_microphone(
+                    self.models.speech.clone(),
                     ctx,
                     pcm,
                     &self.config,
@@ -1928,6 +1935,7 @@ impl Owner {
                 }
                 // Keep the heard text as the speaking record: the HUD keeps
                 // it for the speaking window and then falls back to Listening.
+                self.wake_open = false;
                 self.hold_transcript(command.clone());
                 if RememberIntent::parse(&command).is_some() || dictation(&command).is_some() {
                     let mic = self.speech.as_mut().unwrap();
@@ -1950,13 +1958,24 @@ impl Owner {
             }
             Some(Ok(SpeechEvent::SpeechEnded)) => {
                 let mic = self.speech.as_mut().unwrap();
+                let open_wake = mic.started_in.is_none();
                 mic.started_in = None;
                 mic.check = None;
                 // A hint is only valid for the utterance that produced it.
                 mic.partial_hint = None;
                 mic.last_partial.clear();
                 mic.partial_repeats = 0;
-                // Keep the utterance visible; the HUD retires it on its hold.
+                // The acoustic gate closed an empty command window: the HUD
+                // was armed for a wake word and nothing was spoken, so show
+                // the waiting state again. A finished utterance keeps its
+                // text for the speaking window and is retired on its hold.
+                if open_wake && self.config.effective_wake().gated_then_command() {
+                    self.wake_open = false;
+                    if matches!(self.status.state, Ready | Listening) {
+                        self.partial(String::new());
+                        let _ = self.present().await;
+                    }
+                }
                 return;
             }
             Some(Ok(SpeechEvent::Audio(pcm)))
@@ -2015,6 +2034,20 @@ impl Owner {
                 }
                 self.begin_turn();
                 BrainInput::Audio(onset)
+            }
+            Some(Ok(SpeechEvent::WakeWord(word))) => {
+                // The gate matched a wake word and opened a command window.
+                // Mirror it so a console shows why the HUD lit up, and drop
+                // the "say the wake word" prompt now that it was heard.
+                self.wake_open = true;
+                let _ = self.events.send(SessionEvent::WakeWord(word));
+                if let Some(mic) = &mut self.speech {
+                    mic.started_in = None;
+                }
+                if matches!(self.status.state, Ready | Listening) {
+                    let _ = self.present().await;
+                }
+                return;
             }
             Some(Ok(SpeechEvent::SpeechStarted)) => {
                 self.speech.as_mut().unwrap().check = None;
@@ -2563,7 +2596,9 @@ mod speech_onset {
 
 #[cfg(test)]
 mod remember_intent_tests {
-    use super::RememberIntent;
+    use super::{RememberIntent, addressed};
+    use crate::config::{EffectiveWake, WakeEngine, WakeMode};
+    use crate::control::ControlConfig;
 
     #[test]
     fn english_and_chinese_imperatives_are_recognised() {
@@ -2587,5 +2622,58 @@ mod remember_intent_tests {
         assert!(RememberIntent::parse("以后台方式运行脚本").is_none());
         assert!(RememberIntent::parse("记住").is_none());
         assert!(RememberIntent::parse("open settings").is_none());
+    }
+
+    #[test]
+    fn addressed_prefix_rule_depends_on_the_wake_engine_and_mode() {
+        let legacy = ControlConfig {
+            wake_enabled: true,
+            wake_words: vec!["Dive".into()],
+            ..ControlConfig::default()
+        };
+        // Legacy transcript wake still demands the word at the start.
+        assert_eq!(
+            addressed(&legacy, "Dive, open settings"),
+            Some("open settings")
+        );
+        assert_eq!(addressed(&legacy, "open settings"), None);
+        // The acoustic gate confirmed the word itself: the instruction
+        // arrives without it and must pass unchanged.
+        let gated = ControlConfig {
+            wake_enabled: true,
+            wake_words: vec!["你好小迪".into()],
+            wake: EffectiveWake {
+                enabled: true,
+                engine: WakeEngine::Kws,
+                mode: WakeMode::WakeThenCommand,
+                words: vec!["你好小迪".into()],
+                command_window_ms: 6_000,
+                threshold: 0.25,
+                score: 1.0,
+            },
+            ..ControlConfig::default()
+        };
+        assert_eq!(addressed(&gated, "打开设置"), Some("打开设置"));
+        assert_eq!(
+            addressed(&gated, "你好小迪，打开设置"),
+            Some("你好小迪，打开设置")
+        );
+        // KWS with same-utterance keeps the prefix rule (the gate only
+        // decides when a sentence is worth transcribing).
+        let gated_same = ControlConfig {
+            wake: EffectiveWake {
+                mode: WakeMode::SameUtterance,
+                ..gated.wake.clone()
+            },
+            ..gated.clone()
+        };
+        assert_eq!(addressed(&gated_same, "打开设置"), None);
+        assert_eq!(
+            addressed(&gated_same, "你好小迪，打开设置"),
+            Some("打开设置")
+        );
+        // Wake disabled: everything passes.
+        let off = ControlConfig::default();
+        assert_eq!(addressed(&off, "打开设置"), Some("打开设置"));
     }
 }

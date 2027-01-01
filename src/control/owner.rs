@@ -147,6 +147,10 @@ pub(super) struct Owner {
     /// replayed as the next turn once the current one settles (voice never
     /// interrupts an unfinished task).
     queued_voice: VecDeque<String>,
+    /// The acoustic wake gate matched a wake word and opened a command
+    /// window; cleared when the window expires or the utterance completes,
+    /// so the HUD can show the wake prompt while waiting again.
+    wake_open: bool,
     command_acted: bool,
     turn_outcome: CommandOutcome,
     terminal: Option<(Reply<CommandOutcome>, CommandOutcome)>,
@@ -296,6 +300,7 @@ impl Owner {
             instant_browser: false,
             command_origin: None,
             queued_voice: VecDeque::new(),
+            wake_open: false,
             command_acted: false,
             turn_outcome: CommandOutcome::Completed,
             terminal: None,
@@ -1206,8 +1211,25 @@ impl Owner {
                 .then(|| self.status.pause_error.as_deref().map(Arc::from))
                 .flatten(),
             task: self.status.task_name.as_deref().map(Arc::from),
+            wake: self.wake_prompt(),
             ..Default::default()
         }
+    }
+
+    /// The word shown on the HUD while the session sits idle with an acoustic
+    /// wake gate open (engine `kws`, no running turn, no review/editor).
+    fn wake_prompt(&self) -> Option<Arc<str>> {
+        let wake = self.config.effective_wake();
+        if !wake.gated_then_command() || self.muted || self.wake_open {
+            return None;
+        }
+        if !matches!(self.status.state, Ready | Listening) {
+            return None;
+        }
+        let word = wake.words.first()?;
+        Some(Arc::from(
+            crate::models::speech::kws::display_name(word).as_str(),
+        ))
     }
 
     fn scene(&self) -> Scene {

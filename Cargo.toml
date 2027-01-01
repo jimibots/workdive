@@ -1,6 +1,6 @@
 [package]
 name = "workdive"
-version = "0.7.28"
+version = "0.7.29"
 edition = "2024"
 rust-version = "1.89"
 description = "Native Rust real-time voice and vision desktop control agent"

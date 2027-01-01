@@ -247,6 +247,8 @@ pub enum SpeechEvent {
     Final(String),
     SpeechStarted,
     SpeechEnded,
+    /// The acoustic wake gate matched one of the configured wake words.
+    WakeWord(String),
 }
 
 // Bound only while opening one controlled microphone. Its raw stop cue must

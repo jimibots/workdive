@@ -94,6 +94,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub control: ControlSettings,
     #[serde(default)]
+    pub wake: WakeSettings,
+    #[serde(default)]
     pub ui: UiSettings,
     #[serde(default)]
     pub memory: MemoryConfig,
@@ -116,6 +118,7 @@ impl Default for AppConfig {
             providers: BTreeMap::new(),
             routing: RoleRoutes::default(),
             control: ControlSettings::default(),
+            wake: WakeSettings::default(),
             ui: UiSettings::default(),
             memory: MemoryConfig::default(),
             recording: RecordingSettings::default(),
@@ -151,6 +154,7 @@ impl AppConfig {
             providers,
             routing,
             control: ControlSettings::default(),
+            wake: WakeSettings::default(),
             ui: UiSettings::default(),
             memory: MemoryConfig::default(),
             recording: RecordingSettings::default(),
@@ -521,6 +525,103 @@ pub struct SpeechEotConfig {
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f32>,
+}
+
+/// Acoustic wake-word engine. `kws` runs a small streaming keyword spotter
+/// in-process before any recognizer sees the audio; `transcript` is the
+/// original behaviour where the recognizer transcribes everything and the
+/// wake word is only matched on the text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeEngine {
+    #[default]
+    Kws,
+    Transcript,
+}
+
+/// How the wake word relates to the instruction. `wake_then_command` waits
+/// for the wake word, opens a short command window, and treats the next
+/// utterance as the instruction; `same_utterance` keeps the old rule that the
+/// wake word must start the same sentence as the command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeMode {
+    #[default]
+    WakeThenCommand,
+    SameUtterance,
+}
+
+pub const WAKE_WINDOW_MIN_MS: u64 = 2_000;
+pub const WAKE_WINDOW_MAX_MS: u64 = 15_000;
+
+/// Voice wake-up settings (`[wake]`). The legacy `[control] wake_enabled` /
+/// `wake_words` keys still work and mean `engine = "transcript"` with
+/// `mode = "same_utterance"`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WakeSettings {
+    pub enabled: bool,
+    pub engine: WakeEngine,
+    pub mode: WakeMode,
+    pub words: Vec<String>,
+    pub command_window_ms: u64,
+    pub threshold: f32,
+    pub score: f32,
+}
+
+impl Default for WakeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            engine: WakeEngine::default(),
+            mode: WakeMode::default(),
+            words: Vec::new(),
+            command_window_ms: 6_000,
+            threshold: 0.25,
+            score: 1.0,
+        }
+    }
+}
+
+/// What the control layer actually runs, after folding the legacy
+/// `[control] wake_*` keys into `[wake]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectiveWake {
+    pub enabled: bool,
+    pub engine: WakeEngine,
+    pub mode: WakeMode,
+    pub words: Vec<String>,
+    pub command_window_ms: u64,
+    pub threshold: f32,
+    pub score: f32,
+}
+
+impl Default for EffectiveWake {
+    fn default() -> Self {
+        let wake = WakeSettings::default();
+        Self {
+            enabled: false,
+            engine: wake.engine,
+            mode: wake.mode,
+            words: wake.words,
+            command_window_ms: wake.command_window_ms,
+            threshold: wake.threshold,
+            score: wake.score,
+        }
+    }
+}
+
+impl EffectiveWake {
+    /// True when the acoustic gate verifies the wake word, so the transcript
+    /// that follows is an instruction even without a leading wake word.
+    pub fn gated_then_command(&self) -> bool {
+        self.enabled && self.engine == WakeEngine::Kws && self.mode == WakeMode::WakeThenCommand
+    }
+
+    /// True when recognised transcripts must start with a wake word.
+    pub fn needs_prefix(&self) -> bool {
+        self.enabled && !self.gated_then_command()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -974,6 +1075,7 @@ pub(crate) fn is_v1(doc: &toml_edit::DocumentMut) -> bool {
             "version",
             "providers",
             "control",
+            "wake",
             "ui",
             "memory",
             "recording",
@@ -1016,9 +1118,73 @@ impl AppConfig {
         Ok(config)
     }
 
+    /// Fold `[wake]` and the legacy `[control] wake_*` keys into one
+    /// effective setting: `[wake].enabled` wins; otherwise a legacy
+    /// `control.wake_enabled` maps to the transcript engine with
+    /// same-utterance matching, preserving the old behaviour exactly.
+    pub fn wake_effective(&self) -> EffectiveWake {
+        if self.wake.enabled {
+            return EffectiveWake {
+                enabled: true,
+                engine: self.wake.engine,
+                mode: self.wake.mode,
+                words: self.wake.words.clone(),
+                command_window_ms: self.wake.command_window_ms,
+                threshold: self.wake.threshold,
+                score: self.wake.score,
+            };
+        }
+        if self.control.wake_enabled {
+            let defaults = WakeSettings::default();
+            return EffectiveWake {
+                enabled: true,
+                engine: WakeEngine::Transcript,
+                mode: WakeMode::SameUtterance,
+                words: self.control.wake_words.clone(),
+                command_window_ms: defaults.command_window_ms,
+                threshold: defaults.threshold,
+                score: defaults.score,
+            };
+        }
+        EffectiveWake::default()
+    }
+
     pub fn validate(&self) -> Result<(), ModelError> {
         if self.version.is_some_and(|v| v != 1) {
             return Err(invalid("Unsupported configuration version"));
+        }
+        if self.wake.enabled {
+            if self.wake.words.is_empty()
+                || self.wake.words.iter().any(|word| {
+                    let word = word.trim();
+                    word.is_empty()
+                        || word.chars().count() < 2
+                        || word.chars().count() > 16
+                        || word.chars().any(char::is_control)
+                        || looks_secret(word)
+                })
+            {
+                return Err(invalid("Invalid wake words"));
+            }
+            if self.wake.engine == WakeEngine::Kws
+                && self
+                    .wake
+                    .words
+                    .iter()
+                    .any(|word| !crate::models::speech::kws::is_builtin(word))
+            {
+                return Err(invalid("Wake word is not in the built-in list"));
+            }
+            if !(WAKE_WINDOW_MIN_MS..=WAKE_WINDOW_MAX_MS).contains(&self.wake.command_window_ms) {
+                return Err(invalid("Invalid wake command window"));
+            }
+            if !self.wake.threshold.is_finite()
+                || !(0.05..=0.95).contains(&self.wake.threshold)
+                || !self.wake.score.is_finite()
+                || !(0.1..=10.0).contains(&self.wake.score)
+            {
+                return Err(invalid("Invalid wake thresholds"));
+            }
         }
         ControlValidation::model_timeout_secs(self.control.model_timeout_secs)
             .map_err(|_| invalid("model_timeout_secs must be positive"))?;
@@ -1227,11 +1393,12 @@ impl Serialize for AppConfig {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::{ser::Error, ser::SerializeStruct};
         self.validate().map_err(S::Error::custom)?;
-        let mut state = serializer.serialize_struct("AppConfig", 11)?;
+        let mut state = serializer.serialize_struct("AppConfig", 12)?;
         state.serialize_field("version", &self.version)?;
         state.serialize_field("providers", &self.providers)?;
         state.serialize_field("routing", &self.routing)?;
         state.serialize_field("control", &self.control)?;
+        state.serialize_field("wake", &self.wake)?;
         state.serialize_field("ui", &self.ui)?;
         state.serialize_field("memory", &self.memory)?;
         state.serialize_field("recording", &self.recording)?;

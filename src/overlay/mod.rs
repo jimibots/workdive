@@ -186,6 +186,10 @@ pub struct HudContext {
     /// Name the model gave the current task; the HUD shows it at the top of
     /// the screen while the task runs.
     pub task: Option<std::sync::Arc<str>>,
+    /// The session is idle and armed for an acoustic wake word: the HUD
+    /// shows "等待唤醒词" instead of the ordinary ready label. The configured
+    /// wake word preview is optional.
+    pub wake: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

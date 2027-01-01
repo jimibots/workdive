@@ -19,6 +19,10 @@ import com.workdive.overlay.voice.LocalAsr
 import com.workdive.overlay.voice.SpeechModel
 import com.workdive.overlay.voice.SpeechModelState
 import com.workdive.overlay.voice.VoiceTest
+import com.workdive.overlay.voice.VoiceInput
+import com.workdive.overlay.voice.WakePrefs
+import com.workdive.overlay.voice.KeywordWake
+import com.workdive.overlay.service.WakeService
 import com.workdive.overlay.Page
 import com.workdive.overlay.agent.AgentSession
 import com.workdive.overlay.agent.TurnControl
@@ -84,6 +88,7 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
     val title = when (page) {
         Page.MODEL -> "模型配置"
         Page.SPEECH -> "语音识别"
+        Page.WAKE -> "语音唤醒"
         Page.NETWORK -> "网络"
         Page.TOOLS -> "诊断与测试"
         Page.LOG -> "最近日志"
@@ -110,6 +115,9 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
             val model = ModelConfigStore.load(this@settingsPage)
             row("模型配置", model.model.ifBlank { "未配置" }) { show(Page.MODEL) }
             row("语音识别", SpeechModel.label(SpeechModel.state.value)) { show(Page.SPEECH) }
+            row("语音唤醒", if (WakePrefs.load(this@settingsPage).enabled) "已开启 · ${WakePrefs.load(this@settingsPage).word}" else "关闭") {
+                show(Page.WAKE)
+            }
             row("语音控制", if (AgentSession.state.value.running) "返回会话" else "开启") {
                 show(Page.HOME)
                 if (!AgentSession.state.value.running) beginVoice()
@@ -293,6 +301,46 @@ fun MainActivity.settingsPage(page: Page) = stack().apply {
                 "下载源：魔搭 ModelScope（国内 CDN）优先，失败自动切换 hf-mirror.com / huggingface.co；4 路并发 + 断点续传，SHA-256 校验。",
                 13, muted,
             ), 22)
+        }
+        Page.WAKE -> {
+            val saved = WakePrefs.load(this@settingsPage)
+            var word = saved.word
+            var threshold = saved.threshold
+            put(label(
+                "开启后应用在后台常驻监听麦克风，只在本机识别「唤醒词」，不转写、不上传、不保存音频；听到唤醒词会自动开始听指令。常驻监听会增加耗电，不使用语音时建议关闭。",
+                15, muted,
+            ), 14)
+            put(label("唤醒词（内置，点击切换）", 15, muted).apply { gravity = Gravity.START }, 18)
+            var wordLabel = label("当前：$word", 17, ink, bold = true).apply { gravity = Gravity.START }
+            put(wordLabel, 8)
+            put(button("切换唤醒词", true) {
+                val all = KeywordWake.BUILTIN.map { it.first }
+                val idx = all.indexOfFirst { it.equals(word, ignoreCase = true) }
+                word = all[(idx + 1) % all.size]
+                wordLabel.text = "当前：$word"
+            }, 12)
+            put(label("灵敏度（误唤醒多就调低，叫不动就调高）", 15, muted).apply { gravity = Gravity.START }, 18)
+            var sensLabel = label("当前：${WakePrefs.thresholdLabel(WakePrefs.thresholdIndex(threshold))}", 17, ink, bold = true).apply { gravity = Gravity.START }
+            put(sensLabel, 8)
+            put(button("切换灵敏度", true) {
+                threshold = com.workdive.overlay.voice.WakeWordLogic.nextThreshold(threshold)
+                sensLabel.text = "当前：${WakePrefs.thresholdLabel(WakePrefs.thresholdIndex(threshold))}"
+            }, 12)
+            put(button(if (saved.enabled) "关闭语音唤醒" else "开启语音唤醒", !saved.enabled) {
+                if (!saved.enabled && !VoiceInput.hasMicPermission(this@settingsPage)) {
+                    toast("请先允许使用麦克风")
+                    requestMics()
+                    return@button
+                }
+                val next = WakePrefs.Settings(!saved.enabled, word, threshold)
+                WakePrefs.save(this@settingsPage, next)
+                if (next.enabled) WakeService.start(this@settingsPage) else WakeService.stop(this@settingsPage)
+                show(Page.WAKE)
+            }, 22)
+            put(label(
+                "模型已内置于应用（约 5.5 MB），无需下载；唤醒前任何音频都不会写入磁盘或离开本机。",
+                13, muted,
+            ), 20)
         }
         Page.NETWORK -> {
             val proxy = field("HTTP 代理（可选）", "留空使用系统网络", prefs.getString("http_proxy", "").orEmpty())

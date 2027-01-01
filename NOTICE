@@ -118,6 +118,17 @@ https://github.com/snakers4/silero-vad
 Bundled voice activity model (assets/models/silero-vad/silero_vad.onnx), compiled
 into the desktop binaries and shipped in the Android APK assets. MIT.
 
+Bundled wake-word model
+-----------------------
+sherpa-onnx KWS zipformer zh-en 3M (2025-12-20)
+Copyright (c) 2025 Xiaomi Corporation / k2-fsa contributors
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+Bundled streaming keyword spotter (assets/models/kws/, also shipped in the
+Android APK assets as assets/kws/): encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx,
+decoder-epoch-13-avg-2-chunk-16-left-64.onnx, joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx
+and tokens.txt. Apache-2.0; a copy of the license text is reproduced under
+THIRD_PARTY_LICENSES/Apache-2.0.txt. Run through sherpa-onnx 2.0.4 (Apache-2.0).
+
 License texts
 -------------
 THIRD_PARTY_LICENSES/Apache-2.0.txt applies to opendyv, open-skydive,
@@ -139,3 +150,5 @@ THIRD_PARTY_LICENSES/deskdive-MIT.txt applies to DeskDive.
 THIRD_PARTY_LICENSES/skyphone-MIT.txt applies to Skyphone.
 THIRD_PARTY_LICENSES/whisper.cpp-MIT.txt applies to the bundled whisper.cpp runtime
 (tools/stt, shipped in the macOS DMG).
+THIRD_PARTY_LICENSES/Apache-2.0.txt applies to the bundled wake-word model
+(sherpa-onnx KWS zipformer zh-en 3M, assets/models/kws/).

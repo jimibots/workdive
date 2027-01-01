@@ -1,5 +1,6 @@
 mod eot;
 mod keyword;
+pub mod kws;
 pub mod local;
 mod openai;
 mod vad;
@@ -362,6 +363,20 @@ pub fn open_controlled(
     config: &crate::control::ControlConfig,
 ) -> Output<SpeechEvent> {
     open_with_turncheck(speech, ctx, pcm, config, None)
+}
+
+/// Open the controlled microphone through the optional acoustic wake gate.
+/// With `wake.engine == "kws"` the frames first feed the keyword spotter and
+/// only a command window after a hit reaches the recognizer; every other
+/// configuration behaves like [`open_controlled`].
+pub fn open_microphone(
+    speech: std::sync::Arc<dyn Speech>,
+    ctx: Ctx,
+    pcm: Input<Pcm>,
+    config: &crate::control::ControlConfig,
+) -> Output<SpeechEvent> {
+    let wake = config.effective_wake();
+    kws::open_gated(speech, ctx, pcm, &wake, config)
 }
 
 /// A local end-of-turn check may extend a pause, never shorten it.

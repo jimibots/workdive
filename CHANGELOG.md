@@ -6,6 +6,30 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.29 — 2027-01-02
+
+桌面端与 Android 端语音唤醒（P0）：新增 sherpa-onnx 流式关键词检测作为声学门控，听到内置唤醒词后才把音频交给识别器；唤醒前不转写、不出网、不落盘。
+
+### 桌面端
+- 配置 `[wake]` 段（`AppConfig.wake`，`src/config/mod.rs`）：`enabled`、`engine = "kws"|"transcript"`、`mode = "wake_then_command"|"same_utterance"`、`words`、`command_window_ms`（2–15 s）、`threshold`、`score`；校验内置词表、词长 2–16、阈值范围。老配置 `control.wake_enabled/wake_words` 通过 `AppConfig::wake_effective()` / `ControlConfig::effective_wake()` 折算为旧的 `transcript + same_utterance`，行为与测试原样保留。
+- 新模块 `src/models/speech/kws.rs`：sherpa-onnx `KeywordSpotter`（zipformer zh-en 3M int8，约 5.5 MB，随仓库内置在 `assets/models/kws/`，首次使用解包到 `~/.config/workdive/models/kws/`，无需下载）。内置 7 个唤醒词：你好小迪、嗨小迪、小迪小迪、你好助手、你好戴夫、嗨戴夫、Hey Dive（ppinyin / CMU 音素 token 已用 `sherpa-onnx-cli text2token` 生成并验证）。`open_gated()` 在常驻等待阶段只把麦克风帧喂给 spotter，命中后发出新 `SpeechEvent::WakeWord`，打开 `command_window_ms` 的命令窗口并把后续帧交给原有受控识别链路；窗口内无人开口则取消识别器并发出 `SpeechEnded` 回到等待；模型不可用时回退到普通 `open_controlled`。`open_microphone()` 统一入口。
+- 对话层（`src/control/owner/dialogue.rs`）：门控 + `wake_then_command` 时 `addressed()` 不再要求句首唤醒词（唤醒已由声学层确认）；`WakeWord` 事件写入 `SessionEvent::WakeWord`（交互终端显示 `[wake]`），并清空 HUD「待唤醒」提示；窗口超时后恢复。
+- 路由（`src/models/routing.rs`）：`LocalDecider.wake_words` 仅在需要前缀匹配时注入，门控模式下不会把不带前缀的指令判为无关。
+- HUD：`HudContext.wake` 携带唤醒词，`PillLayout` / `render.rs` 在 `Ready`（以及门控等待期的 `Listening`）状态显示「说「你好小迪」唤醒」；命中后自动消失，`Running` 期间不显示、不抢麦。
+- 设置窗口（`src/overlay/settings.rs`）：语音页新增「语音唤醒」开关与灵敏度（标准/高/低，对应阈值 0.25/0.18/0.35）、内置词说明；`save_wake_settings()` 只改 `[wake]` 段并在开启时清掉旧 `control.wake_enabled`；语音页支持滚动（原来超过高度会截断）。
+- i18n：新增 14 个键（`StatusWakeArmed`、`SettingsWake*`），7 种语言含 ASCII 回退，`MsgKey::ALL` 457 → 471。
+- 测试：`kws` 单测 8 项（词表/词行/解包/录音命中/闸门不提前开会话/闸门命中开窗/旧配置回退）；`dialogue` 新增 `addressed_prefix_rule_depends_on_the_wake_engine_and_mode`；设置窗口 `wake_toggle_persists_...` 与 `invalid_wake_word_is_refused_...`。
+
+### Android 端
+- 新模块 `voice/KeywordWake.kt`：内置模型资产 `assets/kws/`（随 APK，约 5.5 MB）+ `KeywordWake`/`KeywordGate` 封装 sherpa-onnx `KeywordSpotter`，同一份内置唤醒词与 `keywords.txt` 生成逻辑。
+- 新服务 `service/WakeService.kt`：前台常驻（`foregroundServiceType="microphone"`），录音循环只喂关键词检测；命中后发通知、释放麦克风并启动 `AgentService`（`voice=true`）；任务结束由 `AgentService.onDestroy` 调 `WakeService.resumeIfArmed()` 重新待命；常驻通知带「关闭唤醒」动作。
+- 新模块 `voice/WakePrefs.kt`、`voice/WakeState.kt`：`workdive_prefs` 保存开关/唤醒词/灵敏度；首页与设置页共享状态。`WakeWordLogic.shouldStartTurn` 保证执行中不抢麦。
+- 界面：设置页「语音唤醒」行与 `Page.WAKE` 页（开关、切换唤醒词、切换灵敏度、耗电说明）；首页待唤醒时显示「待唤醒：说「你好小迪」或点下方开始」；`MainActivity.onResume` 每次前置时重新武装；`AndroidManifest.xml` 注册 `WakeService`。
+- 单测 `WakeWordTest`（5 项：词行格式、未知词拒绝、去重、空闲门控、灵敏度循环），`testDebugUnitTest` 60 项通过。
+
+### 通用
+- 版本 0.7.28 → 0.7.29（全仓含七份 README、Android `versionName`、`Cargo.lock`）。
+
 ## v0.7.28 — 2027-01-02
 
 命令输入框增加复制、粘贴、全选、剪切；输入超过可视宽度时不再丢最后一个字。

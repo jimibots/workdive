@@ -59,6 +59,22 @@ frame_dedup = true
 # Prove an action locally from the screen text when the description quotes it.
 local_proof = true
 
+# Voice wake-up. While waiting for the wake word the microphone only feeds
+# the bundled keyword spotter: nothing is transcribed, uploaded or stored.
+# The settings window Speech page toggles this section interactively.
+[wake]
+enabled = false
+# "kws" (acoustic, default) or "transcript" (legacy prefix matching).
+engine = "kws"
+# "wake_then_command" (wait for the word, then take the next sentence as the
+# instruction) or "same_utterance" (wake word must start the command).
+mode = "wake_then_command"
+# Built-in phrases only: 你好小迪, 嗨小迪, 小迪小迪, 你好助手, 你好戴夫, 嗨戴夫, Hey Dive
+words = ["你好小迪"]
+command_window_ms = 6000
+threshold = 0.25
+score = 1.0
+
 # Effects refused before any review even in Standard execution.
 [policy]
 denied_apps = []

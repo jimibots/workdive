@@ -521,11 +521,7 @@ fn caret_boundaries(fonts: &mut FontSystem, text: &str, size: f32) -> Vec<(usize
 /// The drawing window for the editing field: the first boundary at or after
 /// `off` anchors the line so the tail always fits inside `width`, and the last
 /// boundary that ends within that width is the exclusive end character.
-fn visible_editor_window(
-    bounds: &[(usize, f32)],
-    off: f32,
-    width: f32,
-) -> (f32, usize, usize) {
+fn visible_editor_window(bounds: &[(usize, f32)], off: f32, width: f32) -> (f32, usize, usize) {
     let start = bounds
         .iter()
         .position(|b| b.1 >= off - 0.01)
@@ -629,7 +625,14 @@ impl Renderer {
         color: Color,
         style: (f32, Weight, Align),
     ) -> i32 {
-        draw_text_clipped((&mut self.fonts, &mut self.cache), pixels, b, text, color, style)
+        draw_text_clipped(
+            (&mut self.fonts, &mut self.cache),
+            pixels,
+            b,
+            text,
+            color,
+            style,
+        )
     }
 
     #[cfg(test)]
@@ -1418,7 +1421,7 @@ impl Renderer {
                 }
             }
             let key = match state {
-                PillState::Listening if layout.muted => {
+                PillState::Listening if layout.muted && layout.wake.is_none() => {
                     segment(&mut p, (x, y - 6. * s), (x, y + 1. * s), MUTED, 4.);
                     segment(&mut p, (x, y + 4. * s), (x, y + 7. * s), INK, 1.6);
                     segment(
@@ -1436,6 +1439,18 @@ impl Renderer {
                         1.6,
                     );
                     StatusMicMuted
+                }
+                PillState::Listening if layout.wake.is_some() => {
+                    // Armed for a wake word (acoustic gate waiting): the
+                    // ordinary listening bars would claim the microphone is
+                    // already recording an instruction.
+                    stroke(
+                        &mut p,
+                        &PathBuilder::from_circle(x, y, 5. * s).unwrap(),
+                        INK,
+                        1.8 * s,
+                    );
+                    StatusReady
                 }
                 PillState::Listening | PillState::Paused => {
                     // Shared cross-platform voice-input glyph: three rounded
@@ -1533,6 +1548,20 @@ impl Renderer {
                         line,
                         &text,
                         AMBER,
+                        (14. * s, Weight::SEMIBOLD, Align::Left),
+                        false,
+                    );
+                } else if matches!(state, PillState::Ready | PillState::Listening)
+                    && layout.wake.is_some()
+                {
+                    // Armed for a wake word: the ordinary "Ready" would not
+                    // tell the operator which word to say. Kept on one line
+                    // with the pill's own truncation.
+                    self.text(
+                        &mut p,
+                        layout.status,
+                        layout.wake.as_deref().unwrap_or(""),
+                        INK,
                         (14. * s, Weight::SEMIBOLD, Align::Left),
                         false,
                     );
@@ -2336,7 +2365,11 @@ mod tests {
                 Some((0, 5)),
             )
             .unwrap();
-        assert_ne!(plain.data(), selected.data(), "selection paints a highlight");
+        assert_ne!(
+            plain.data(),
+            selected.data(),
+            "selection paints a highlight"
+        );
         // The caret stays at the end of the draft in both frames.
         let caret = renderer.caret.unwrap();
         assert!(caret.x >= editor.x && caret.x <= editor.x + editor.width as i32);

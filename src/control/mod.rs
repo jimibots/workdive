@@ -467,6 +467,8 @@ pub enum SessionEvent {
     /// (`Voice`) input.
     Input(crate::session_log::Source, String),
     Error(String),
+    /// The acoustic wake gate heard one of the wake words.
+    WakeWord(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,6 +511,8 @@ pub struct ControlConfig {
     pub motion_trail: bool,
     pub wake_enabled: bool,
     pub wake_words: Vec<String>,
+    /// Folded `[wake]` + legacy `[control] wake_*`: engine, mode and words.
+    pub wake: crate::config::EffectiveWake,
     pub early_asr_ms: u64,
     pub min_silence_ms: u64,
     pub min_speech_ms: u64,
@@ -565,6 +569,28 @@ pub struct ControlConfig {
     pub session_log_path: Option<std::path::PathBuf>,
 }
 
+impl ControlConfig {
+    /// Fold `[wake]` and the legacy `wake_enabled` / `wake_words` fields into
+    /// the effective wake setting. A `ControlConfig` built by struct literal
+    /// (old tests, embedders) can set only the legacy fields; they keep the
+    /// transcript engine with same-utterance matching, exactly as before.
+    pub fn effective_wake(&self) -> crate::config::EffectiveWake {
+        if self.wake.enabled {
+            return self.wake.clone();
+        }
+        if self.wake_enabled {
+            return crate::config::EffectiveWake {
+                enabled: true,
+                engine: crate::config::WakeEngine::Transcript,
+                mode: crate::config::WakeMode::SameUtterance,
+                words: self.wake_words.clone(),
+                ..Default::default()
+            };
+        }
+        crate::config::EffectiveWake::default()
+    }
+}
+
 const DOUBLE_ESCAPE_WINDOW: Duration = Duration::from_millis(350);
 
 impl Default for ControlConfig {
@@ -576,6 +602,7 @@ impl Default for ControlConfig {
 impl From<&crate::config::AppConfig> for ControlConfig {
     fn from(app: &crate::config::AppConfig) -> Self {
         Self {
+            wake: app.wake_effective(),
             memory: app.memory.clone(),
             motion_trail: app.ui.motion_trail,
             policy: app.policy.clone(),
@@ -596,6 +623,13 @@ impl From<&crate::config::ControlSettings> for ControlConfig {
             motion_trail: false,
             wake_enabled: settings.wake_enabled,
             wake_words: settings.wake_words.clone(),
+            wake: crate::config::EffectiveWake {
+                enabled: settings.wake_enabled,
+                engine: crate::config::WakeEngine::Transcript,
+                mode: crate::config::WakeMode::SameUtterance,
+                words: settings.wake_words.clone(),
+                ..Default::default()
+            },
             early_asr_ms: settings.early_asr_ms,
             min_silence_ms: settings.min_silence_ms,
             min_speech_ms: settings.min_speech_ms,

@@ -197,6 +197,9 @@ pub struct PillLayout {
     pub(super) host: Rect,
     pub(super) locale: Locale,
     pub(super) muted: bool,
+    /// Localized wake prompt shown instead of the ordinary ready label while
+    /// the session is idle and waiting for a wake word.
+    pub(super) wake: Option<String>,
     pub(super) recording: Option<RecordingMark>,
     live_width: u32,
 }
@@ -340,8 +343,37 @@ impl PillLayout {
         fonts: &mut FontSystem,
         can_edit: bool,
     ) -> Self {
+        Self::layout_with_wake(
+            scene,
+            host,
+            options,
+            presentation,
+            reason,
+            fonts,
+            can_edit,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn layout_with_wake(
+        scene: &Scene,
+        host: Rect,
+        options: HudOptions,
+        presentation: &HudPresentation,
+        reason: Option<&str>,
+        fonts: &mut FontSystem,
+        can_edit: bool,
+        wake_word: Option<&str>,
+    ) -> Self {
         let c = I18nCatalog::new(options.locale);
         let state = &scene.pill;
+        // The wake prompt belongs to the idle ready state only; it widens the
+        // pill like any other status label.
+        let wake_text = wake_word
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+            .map(|word| c.text(MsgKey::StatusWakeArmed).replace("{word}", word));
         let trusted = matches!(presentation, HudPresentation::Trusted(_))
             || matches!(state, PillState::Reviewing(_));
         let requested = options
@@ -369,6 +401,7 @@ impl PillLayout {
             permission: None,
             locale: options.locale,
             muted: false,
+            wake: None,
             reason: None,
             recording: None,
             live_width: 0,
@@ -388,6 +421,12 @@ impl PillLayout {
             let stopped = *state == PillState::Terminated;
             let editing = *state == PillState::Editing;
             let paused = *state == PillState::Paused;
+            // With an acoustic wake gate the session sits in Listening while
+            // it waits for the wake word, so Ready and Listening both show
+            // the prompt when one is configured.
+            if matches!(state, PillState::Ready | PillState::Listening) && wake_text.is_some() {
+                l.wake = wake_text.clone();
+            }
             let mut labels = [
                 StatusReady,
                 StatusListening,
@@ -407,12 +446,14 @@ impl PillLayout {
             if stopped {
                 labels.fill(StatusStopped);
             }
-            let longest = labels
-                .iter()
-                .map(|&k| label_width(fonts, k))
-                .max()
-                .unwrap()
-                .max(72);
+            let mut longest = labels.iter().map(|&k| label_width(fonts, k)).max().unwrap();
+            if let Some(text) = &wake_text {
+                longest = longest.max(
+                    (render::measure_text(fonts, text, None, s, Weight::SEMIBOLD).0 as f32 / s)
+                        .ceil() as u32,
+                );
+            }
+            let longest = longest.max(72);
             let available = (host.width as f32 / s).floor() as u32;
             // Active states offer the pencil next to Pause; paused keeps the
             // same footprint and also offers the pencil, which opens the

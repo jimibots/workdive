@@ -81,6 +81,9 @@ pub enum SettingsHit {
     CloudModel,
     CloudKey,
     CloudSave,
+    /// Voice wake-up toggle and the sensitivity cycle (low/standard/high).
+    WakeEnable,
+    WakeSensitivity,
     /// A system permission row.
     Permission(usize),
     RequestPermission,
@@ -179,6 +182,18 @@ pub fn single_key(raw: &str) -> &str {
         return first;
     }
     trimmed
+}
+
+/// Index of the three sensitivity presets around a configured threshold:
+/// 0 = high sensitivity (low threshold), 1 = standard, 2 = low sensitivity.
+fn wake_sensitivity_index(threshold: f32) -> usize {
+    if threshold <= 0.205 {
+        0
+    } else if threshold >= 0.295 {
+        2
+    } else {
+        1
+    }
 }
 
 /// Flatten pasted text onto one field line: line breaks and tabs become
@@ -778,6 +793,47 @@ impl SettingsWindow {
             self.download_child = None;
         }
     }
+    /// Toggle the acoustic wake word on or off and persist `[wake]`. Turning
+    /// it on with no words yet presets the first built-in phrase, and the
+    /// legacy `[control] wake_enabled` is let go so the new section owns the
+    /// behaviour from then on.
+    fn toggle_wake(&mut self) -> SettingsEvent {
+        let enabled = !self.cfg.wake.enabled;
+        self.apply_wake(enabled, None)
+    }
+
+    fn cycle_wake_sensitivity(&mut self) -> SettingsEvent {
+        let next = match wake_sensitivity_index(self.cfg.wake.threshold) {
+            0 => 0.35,
+            1 => 0.18,
+            _ => 0.25,
+        };
+        self.apply_wake(self.cfg.wake.enabled, Some(next))
+    }
+
+    fn apply_wake(&mut self, enabled: bool, threshold: Option<f32>) -> SettingsEvent {
+        let mut next = self.cfg.clone();
+        next.wake.enabled = enabled;
+        if threshold.is_some() {
+            next.wake.threshold = threshold.unwrap();
+        }
+        if enabled && next.wake.words.is_empty() {
+            next.wake.words = vec!["你好小迪".to_owned()];
+        }
+        match crate::config::persist::save_wake_settings(&self.config_path, &next.wake) {
+            Ok(updated) => {
+                self.cfg = updated;
+                self.saved_ok = Some(true);
+                self.notice = Some(self.text(K::SettingsSaved).to_owned());
+            }
+            Err(error) => {
+                self.saved_ok = Some(false);
+                self.notice = Some(format!("{} ({error})", self.text(K::SettingsSaveFailed)));
+            }
+        }
+        SettingsEvent::None
+    }
+
     fn activate(&mut self, hit: SettingsHit) -> SettingsEvent {
         // Any open field was already committed (or rejected) by `click`, or
         // is being abandoned by a navigation hit.
@@ -854,6 +910,8 @@ impl SettingsWindow {
                 self.begin_text_field(K::ModelsApiKey, String::new());
             }
             SettingsHit::CloudSave => self.save_cloud_speech(),
+            SettingsHit::WakeEnable => return self.toggle_wake(),
+            SettingsHit::WakeSensitivity => return self.cycle_wake_sensitivity(),
             SettingsHit::Permission(index) => {
                 self.permission_cursor = index;
                 self.notice = None;
@@ -1100,7 +1158,10 @@ impl SettingsWindow {
                     paint.provider_form(self, body, self.editor.as_ref());
                 }
             }
-            Section::Speech => paint.speech(self, body),
+            Section::Speech => {
+                new_scroll_max = paint.speech(self, body, self.scroll);
+                new_scroll = self.scroll.clamp(0, new_scroll_max);
+            }
             Section::Permissions => paint.permissions(self, body),
         }
         paint.footer(self);
@@ -1665,10 +1726,10 @@ impl Paint<'_> {
         );
         self.add_hit(x + w - sw, y + 8, sw, 38, SettingsHit::FormSave, save);
     }
-    fn speech(&mut self, window: &SettingsWindow, body: Rect) {
+    fn speech(&mut self, window: &SettingsWindow, body: Rect, scroll: i32) -> i32 {
         let x = body.x as i32;
         let w = body.width as i32;
-        let mut y = body.y as i32;
+        let mut y = body.y as i32 - scroll;
         self.text(
             x,
             y,
@@ -1941,6 +2002,116 @@ impl Paint<'_> {
             Align::Center,
         );
         self.add_hit(x + w - sw, y, sw, 36, SettingsHit::CloudSave, save);
+        y += 50;
+        // Voice wake-up: one toggle row and one sensitivity row. The word
+        // list stays on the built-in list, so the row shows it instead of an
+        // editor; a longer explanation sits below.
+        let wake_on = window.cfg.wake.enabled;
+        let row_h = 52;
+        if !self.clipped(y, row_h) {
+            let hit = SettingsHit::WakeEnable;
+            let hovered = self.hover == Some(hit);
+            self.fill_box(x, y, w, row_h, 10., ROW);
+            if hovered {
+                self.fill_box(x, y, w, row_h, 10., ROW_HOVER);
+            }
+            self.text(
+                x + 16,
+                y + 8,
+                w - 200,
+                20,
+                window.text(K::SettingsWakeEnable),
+                INK,
+                14.,
+                Weight::SEMIBOLD,
+                Align::Left,
+            );
+            let state = if wake_on {
+                window.text(K::TuiOn)
+            } else {
+                window.text(K::TuiOff)
+            };
+            let sw = self.text_width(state, 13.);
+            self.text(
+                x + w - 16 - sw,
+                y + 8,
+                sw + 4,
+                20,
+                state,
+                if wake_on { OK } else { MUTED },
+                13.,
+                Weight::SEMIBOLD,
+                Align::Right,
+            );
+            self.add_hit(x, y, w, row_h, hit, window.text(K::SettingsWakeEnable));
+            y += row_h + 8;
+        }
+        if !self.clipped(y, row_h) && wake_on {
+            let hit = SettingsHit::WakeSensitivity;
+            let hovered = self.hover == Some(hit);
+            self.fill_box(x, y, w, row_h, 10., ROW);
+            if hovered {
+                self.fill_box(x, y, w, row_h, 10., ROW_HOVER);
+            }
+            let (label, color) = match wake_sensitivity_index(window.cfg.wake.threshold) {
+                0 => (window.text(K::SettingsWakeSensitivityHigh), OK),
+                1 => (window.text(K::SettingsWakeSensitivityStandard), INK),
+                _ => (window.text(K::SettingsWakeSensitivityLow), MUTED),
+            };
+            self.text(
+                x + 16,
+                y + 8,
+                w - 240,
+                20,
+                window.text(K::SettingsWakeSensitivity),
+                INK,
+                14.,
+                Weight::SEMIBOLD,
+                Align::Left,
+            );
+            let lw = self.text_width(label, 13.);
+            self.text(
+                x + w - 16 - lw,
+                y + 8,
+                lw + 4,
+                20,
+                label,
+                color,
+                13.,
+                Weight::SEMIBOLD,
+                Align::Right,
+            );
+            self.add_hit(x, y, w, row_h, hit, window.text(K::SettingsWakeSensitivity));
+            y += row_h + 8;
+        }
+        if wake_on && !self.clipped(y, 46) {
+            let words = window.cfg.wake.words.join(" / ");
+            self.text(
+                x + 4,
+                y,
+                w - 8,
+                18,
+                &words,
+                INK,
+                13.,
+                Weight::SEMIBOLD,
+                Align::Left,
+            );
+            y += 20;
+            self.text(
+                x + 4,
+                y,
+                w - 8,
+                32,
+                window.text(K::SettingsWakeHint),
+                MUTED,
+                11.5,
+                Weight::NORMAL,
+                Align::Left,
+            );
+            y += 36;
+        }
+        (y + 16 - (body.y as i32 + body.height as i32)).max(0)
     }
     fn permissions(&mut self, window: &SettingsWindow, body: Rect) {
         let x = body.x as i32;
@@ -2517,6 +2688,59 @@ mod tests {
         }
         w.key(KeyCode::Tab);
         assert_eq!(w.editor.as_ref().map(|(k, _)| *k), Some(K::ModelsModelId));
+    }
+
+    #[test]
+    fn wake_toggle_persists_the_wake_section_and_sets_a_default_word() {
+        let (_dir, path, mut w) = fixture();
+        w.set_section(Section::Speech);
+        // Nothing armed yet: the wake rows are hidden until the switch is on.
+        assert!(!w.cfg.wake.enabled);
+        click(&mut w, SettingsHit::WakeEnable);
+        let saved = AppConfig::from_file(&path).unwrap();
+        assert!(saved.wake.enabled);
+        assert_eq!(saved.wake.words, ["你好小迪"]);
+        assert_eq!(saved.wake.engine, crate::config::WakeEngine::Kws);
+        assert_eq!(saved.wake.mode, crate::config::WakeMode::WakeThenCommand);
+        // Legacy switch is cleared so the new section owns the behaviour.
+        assert!(!saved.control.wake_enabled);
+        // The wake rows sit below the engines and the cloud speech form, so
+        // scroll them into view before the sensitivity row can be clicked.
+        w.scroll_by(600);
+        // The sensitivity row cycles standard -> high -> low -> standard.
+        click(&mut w, SettingsHit::WakeSensitivity);
+        let saved = AppConfig::from_file(&path).unwrap();
+        assert!((saved.wake.threshold - 0.18).abs() < 1e-6);
+        assert_eq!(wake_sensitivity_index(saved.wake.threshold), 0);
+        click(&mut w, SettingsHit::WakeSensitivity);
+        assert!((AppConfig::from_file(&path).unwrap().wake.threshold - 0.35).abs() < 1e-6);
+        click(&mut w, SettingsHit::WakeSensitivity);
+        assert!((AppConfig::from_file(&path).unwrap().wake.threshold - 0.25).abs() < 1e-6);
+        // Turning it off keeps the configured words for the next time.
+        click(&mut w, SettingsHit::WakeEnable);
+        let saved = AppConfig::from_file(&path).unwrap();
+        assert!(!saved.wake.enabled);
+        assert_eq!(saved.wake.words, ["你好小迪"]);
+    }
+
+    #[test]
+    fn invalid_wake_word_is_refused_by_the_config_boundary() {
+        let mut cfg = AppConfig::builtin_default();
+        cfg.wake.enabled = true;
+        cfg.wake.words = vec!["你好世界".into()];
+        assert!(cfg.validate().is_err());
+        cfg.wake.words = vec!["你好小迪".into()];
+        assert!(cfg.validate().is_ok());
+        // A very short word is refused: it false-triggers too easily.
+        cfg.wake.words = vec!["好".into()];
+        assert!(cfg.validate().is_err());
+        // A mode switch back to same-utterance keeps the legacy prefix rule.
+        cfg.wake.mode = crate::config::WakeMode::SameUtterance;
+        assert!(!cfg.wake_effective().gated_then_command());
+        assert!(cfg.wake_effective().needs_prefix());
+        cfg.wake.mode = crate::config::WakeMode::WakeThenCommand;
+        assert!(cfg.wake_effective().gated_then_command());
+        assert!(!cfg.wake_effective().needs_prefix());
     }
 
     #[test]

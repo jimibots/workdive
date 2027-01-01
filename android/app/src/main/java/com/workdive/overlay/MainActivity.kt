@@ -21,7 +21,10 @@ import com.workdive.overlay.voice.LocalAsr
 import com.workdive.overlay.voice.SpeechModel
 import com.workdive.overlay.voice.SpeechModelState
 import com.workdive.overlay.voice.VoiceInput
+import com.workdive.overlay.voice.WakePrefs
+import com.workdive.overlay.voice.WakeState
 import com.workdive.overlay.service.AgentService
+import com.workdive.overlay.service.WakeService
 import com.workdive.overlay.ui.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Page { HOME, GUIDE, SETTINGS, MODEL, SPEECH, NETWORK, TOOLS, LOG, SESSION_LOG }
+enum class Page { HOME, GUIDE, SETTINGS, MODEL, SPEECH, WAKE, NETWORK, TOOLS, LOG, SESSION_LOG }
 
 class MainActivity : Activity() {
     companion object {
@@ -97,6 +100,13 @@ class MainActivity : Activity() {
         // left alone; the Settings -> 语音识别 page exposes pause/retry/delete.
         SpeechModel.refresh(this)
         if (SpeechModel.state.value != SpeechModelState.Ready) SpeechModel.start(this)
+        // Publish the saved wake preference before first draw so the home
+        // page can show "待唤醒" right away.
+        WakePrefs.load(this).let { wp ->
+            WakeState.armedWords = listOf(wp.word)
+            WakeState.threshold = wp.threshold
+            WakeState.setArmed(wp.enabled && hasMic())
+        }
         show(page)
         // Keep the 语音识别 page live while the model downloads (percent / done / failed).
         scope.launch {
@@ -168,6 +178,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        // Arm the wake listener on every foreground visit: cheap when it is
+        // already running or disabled, and it recovers after the app process
+        // (or its service) was stopped by the system.
+        WakeService.resumeIfArmed(this)
         TurnControl.enabled = prefs.getBoolean("takeover_pauses", true)
         // The operator came back to the WorkDive screen while a turn is running:
         // the phone belongs to the operator, so the turn pauses at its next checkpoint.
@@ -299,6 +313,8 @@ class MainActivity : Activity() {
                 running -> snapshot.status
                 current == Step.MIC -> "仅在执行期间使用麦克风"
                 current == Step.ACCESS -> "用于按指令点按、滑动和输入文字"
+                current == Step.READY && WakeState.armed.value ->
+                    "待唤醒：说「${WakeState.firstWord}」或点下方开始"
                 current == Step.READY -> "说一句话，模型看屏幕后帮你操作"
                 current == Step.RETRY -> snapshot.error.ifEmpty { "上次执行中断" }
                 else -> ""
@@ -593,4 +609,11 @@ class MainActivity : Activity() {
     }
 
     fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    /** Ask for the microphone permission from a settings page button. */
+    fun requestMics() {
+        if (Build.VERSION.SDK_INT >= 23 && !hasMic()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC)
+        }
+    }
 }

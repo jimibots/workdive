@@ -530,9 +530,14 @@ impl super::RoutePlan {
             MotorPlan::Direct => Selected::builtin("direct"),
             MotorPlan::Remote(r) => select(r)?,
         };
+        // Only a prefix-matched wake word is stripped from the transcript.
+        // With the acoustic KWS gate in "wake then command" mode the gate
+        // already confirmed the wake word, so the decider must not demand it
+        // again at the start of the instruction.
+        let wake = app.wake_effective();
         let local = LocalDecider {
-            wake_words: if app.control.wake_enabled {
-                app.control.wake_words.clone()
+            wake_words: if wake.needs_prefix() {
+                wake.words.clone()
             } else {
                 Vec::new()
             },
