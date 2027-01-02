@@ -171,28 +171,21 @@ These preferences can be changed persistently in `workdive ui` (`4 System`) or b
   - `enabled`: `false` by default; `interval_ms` (default `2000`), `allow_remote` (`false`), optional `max_calls`, optional `condition`.
 - `[control.speech_eot]` (optional external HTTP end-of-turn sidecar):
   - `enabled`: `false` by default; optional `endpoint`, `timeout_ms`, and `threshold` (`0.0` to `1.0`).
-- `[wake]` (voice wake-up; the settings window Speech page toggles it):
-  - `enabled`: `false` by default. When `[wake]` is enabled the legacy
-    `[control] wake_enabled` / `wake_words` must be empty; if only the legacy
-    keys are set, the old transcript-prefix behaviour is kept unchanged.
-  - `engine`: `kws` (default, acoustic gate on the bundled sherpa-onnx
-    Zipformer zh-en 3M model) or `transcript` (the legacy behaviour: the
-    recognizer transcribes everything, then checks the transcript prefix).
-  - `mode`: `wake_then_command` (default: wait for the wake word, open a
-    command window, treat the next utterance as the instruction) or
-    `same_utterance` (the wake word must start the same sentence).
-  - `words`: 1–16 built-in phrases (`你好小迪`, `嗨小迪`, `小迪小迪`,
-    `你好助手`, `你好戴夫`, `嗨戴夫`, `Hey Dive`). Custom phrases are not
-    accepted because the model needs phoneme tokens that cannot be made on
-    device.
-  - `command_window_ms`: 2000–15000, how long the gate waits for an
-    instruction after a hit (default 6000).
-  - `threshold` (`0.05`–`0.95`, default `0.25`) and `score` (`0.1`–`10`,
-    default `1.0`): keyword-spotter matching knobs; the settings window
-    exposes three sensitivity presets (high `0.18`, standard `0.25`,
-    low `0.35`). While the gate waits for a wake word it never transcribes,
-    uploads or stores audio; a `SpeechEvent::WakeWord` is only emitted after
-    the model matched.
+- `[wake]` (voice wake-up, **paused in this release**): the section is still
+  parsed and validated for forward compatibility, and the legacy
+  `[control] wake_enabled` / `wake_words` keys are still accepted, but nothing
+  arms the microphone gate, the transcript prefix rule or the HUD prompt: the
+  effective setting is always off, so voice input starts from any utterance
+  and the settings window no longer shows a wake toggle. The fields keep their
+  previous meaning for when the feature is restored: `enabled` (`false`),
+  `engine` (`kws` acoustic gate on the bundled sherpa-onnx Zipformer zh-en 3M
+  model, or `transcript` legacy prefix matching), `mode` (`wake_then_command`
+  or `same_utterance`), `words` (built-in phrases `你好小迪`, `嗨小迪`,
+  `小迪小迪`, `你好助手`, `你好戴夫`, `嗨戴夫`, `Hey Dive`),
+  `command_window_ms` (2000–15000, default 6000), `threshold`
+  (`0.05`–`0.95`, default `0.25`) and `score` (`0.1`–`10`, default `1.0`).
+  With the feature paused, the transcript that used to be dropped for lacking
+  the wake word is treated as an ordinary instruction.
 - Per-provider `[providers.<name>]` fields: optional `timeout_secs` (must be `>= 1`), `vision_max_edge` and `vision_detail` (`auto`, `low`, `high` or `original`; Gemini Live maps `low`/`high` to `mediaResolution`, which trades image tokens for detail). The brain's default screenshot edge is 1280 px (set `vision_max_edge` on the brain provider to lower or raise it).
 - Visual accuracy knobs (no extra configuration):
   - **Grounding refinement**: when the grounding model's viewport was downscaled and the answer is small (≤ 64 px on either side, or a point without a box), a second pass localises it on a native-resolution crop around the coarse answer. A small returned box also snaps the click point to the box centre.

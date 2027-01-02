@@ -53,6 +53,15 @@ class WakeWordTest {
     }
 
     @Test
+    fun wakeUpStaysPausedEvenWhenTheStoredSwitchSaysOn() {
+        // Voice wake-up is paused: a preference saved as enabled never arms
+        // the listener until the pause is lifted.
+        assertTrue(WakePrefs.PAUSED)
+        assertFalse(WakePrefs.effectiveEnabled(true))
+        assertFalse(WakePrefs.effectiveEnabled(false))
+    }
+
+    @Test
     fun sensitivityPresetsCycleStandardHighLow() {
         // THRESHOLDS = standard 0.25, high 0.18, low 0.35.
         assertEquals(0.18f, WakeWordLogic.nextThreshold(WakePrefs.DEFAULT_THRESHOLD), 0f)

@@ -59,9 +59,11 @@ frame_dedup = true
 # Prove an action locally from the screen text when the description quotes it.
 local_proof = true
 
-# Voice wake-up. While waiting for the wake word the microphone only feeds
-# the bundled keyword spotter: nothing is transcribed, uploaded or stored.
-# The settings window Speech page toggles this section interactively.
+# Voice wake-up is paused in this release: the keys below are kept for
+# compatibility (parsed and validated) but nothing arms the wake gate or the
+# transcript prefix rule, and the settings window no longer shows a toggle.
+# While waiting for the wake word the microphone would only feed the bundled
+# keyword spotter: nothing is transcribed, uploaded or stored.
 [wake]
 enabled = false
 # "kws" (acoustic, default) or "transcript" (legacy prefix matching).

@@ -602,7 +602,12 @@ impl Default for ControlConfig {
 impl From<&crate::config::AppConfig> for ControlConfig {
     fn from(app: &crate::config::AppConfig) -> Self {
         Self {
-            wake: app.wake_effective(),
+            // Voice wake-up is paused: a configured `[wake]` section or the
+            // legacy `[control] wake_*` keys never arm the microphone gate or
+            // the transcript prefix rule.
+            wake: crate::config::EffectiveWake::default(),
+            wake_enabled: false,
+            wake_words: Vec::new(),
             memory: app.memory.clone(),
             motion_trail: app.ui.motion_trail,
             policy: app.policy.clone(),

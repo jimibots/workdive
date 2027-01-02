@@ -15,6 +15,15 @@ object WakePrefs {
 
     data class Settings(val enabled: Boolean, val word: String, val threshold: Float)
 
+    /**
+     * Voice wake-up is paused in this release. The stored switches and the
+     * service code remain for when it comes back, but [effectiveEnabled] is
+     * always false so nothing arms the microphone listener.
+     */
+    const val PAUSED = true
+
+    fun effectiveEnabled(stored: Boolean): Boolean = !PAUSED && stored
+
     /** The default word when the user has never picked one. */
     const val DEFAULT_WORD = "你好小迪"
     const val DEFAULT_THRESHOLD = 0.25f
@@ -22,12 +31,17 @@ object WakePrefs {
     /** Presets the settings page cycles through (label follows threshold). */
     val THRESHOLDS = listOf(0.25f, 0.18f, 0.35f)
 
+    /**
+     * Voice wake-up is paused in this release: the stored preference still
+     * parses (word and sensitivity survive), but [Settings.enabled] is always
+     * false so nothing arms the microphone listener.
+     */
     fun load(context: Context): Settings {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val word = prefs.getString(KEY_WORD, DEFAULT_WORD)?.takeIf { KeywordWake.isBuiltin(it) } ?: DEFAULT_WORD
         val threshold = prefs.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
             .takeIf { it in 0.05f..0.95f } ?: DEFAULT_THRESHOLD
-        return Settings(prefs.getBoolean(KEY_ENABLED, false), word, threshold)
+        return Settings(false, word, threshold)
     }
 
     fun save(context: Context, settings: Settings) {
@@ -38,7 +52,7 @@ object WakePrefs {
             .apply()
         WakeState.armedWords = listOf(settings.word)
         WakeState.threshold = settings.threshold
-        WakeState.setArmed(settings.enabled && VoiceInput.hasMicPermission(context))
+        WakeState.setArmed(effectiveEnabled(settings.enabled) && VoiceInput.hasMicPermission(context))
     }
 
     fun thresholdIndex(threshold: Float): Int = when {

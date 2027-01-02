@@ -2224,3 +2224,33 @@ fn agent_documents_layer_onto_the_reference_prefix_without_replacing_it() {
     let memory_at = with.find("profile note").unwrap();
     assert!(agent_at < memory_at, "agent docs must lead the prefix");
 }
+
+#[test]
+fn voice_wake_up_stays_paused_even_when_the_config_asks_for_it() {
+    // Voice wake-up is paused in this release: a saved `[wake]` section and
+    // the legacy `[control] wake_*` keys still parse, but neither arms the
+    // acoustic gate, the transcript prefix rule nor the ControlConfig flags.
+    let own = AppConfig::from_toml_str(
+        "version = 1\n[routing]\n[wake]\nenabled = true\nengine = 'kws'\nmode = 'wake_then_command'\nwords = ['你好小迪']\n",
+    )
+    .expect("wake section still parses");
+    assert!(own.wake.enabled);
+    assert!(!own.wake_effective().enabled);
+    assert!(!own.wake_effective().gated_then_command());
+    assert!(!own.wake_effective().needs_prefix());
+    let control = workdive::control::ControlConfig::from(&own);
+    assert!(!control.wake_enabled && control.wake_words.is_empty());
+    assert!(!control.effective_wake().enabled);
+    assert!(!control.effective_wake().gated_then_command());
+    assert!(!control.effective_wake().needs_prefix());
+
+    let legacy = AppConfig::from_toml_str(
+        "version = 1\n[routing]\n[control]\nwake_enabled = true\nwake_words = ['Dive']\n",
+    )
+    .expect("legacy keys still parse");
+    assert!(legacy.control.wake_enabled);
+    assert!(!legacy.wake_effective().enabled);
+    let legacy_control = workdive::control::ControlConfig::from(&legacy);
+    assert!(!legacy_control.wake_enabled && legacy_control.wake_words.is_empty());
+    assert!(!legacy_control.effective_wake().enabled);
+}

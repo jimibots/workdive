@@ -6,6 +6,21 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.31 — 2027-01-02
+
+暂时停用语音唤醒（桌面端与 Android 端），语音输入回到「直接说话即指令」。
+
+### 改动
+- **桌面端唤醒门控失效**（`src/config/mod.rs::wake_effective`、`src/control/mod.rs::ControlConfig::from`）：`[wake]` 段与旧 `[control] wake_enabled` / `wake_words` 键仍可解析、校验并保留在配置里，但 `wake_effective()` 恒返回关闭；`ControlConfig::from(&AppConfig)` 也不再带入唤醒字段。麦克风不再走「先等唤醒词」的声学门控，转写文本不再要求唤醒词前缀，HUD 不再显示「说唤醒词」提示。
+- **设置窗口移除唤醒开关**（`src/overlay/settings.rs`）：语音设置页不再显示唤醒开关、灵敏度档位和词表；`SettingsHit::WakeEnable` / `WakeSensitivity` 与对应处理函数一并删除。
+- **Android 端停用**：设置列表的「语音唤醒」入口与 `Page.WAKE` 页面移除；`MainActivity.onResume` 不再 `WakeService.resumeIfArmed`，`AgentService` 结束时不再重新武装，主页不再显示「待唤醒」；`WakePrefs` 新增 `PAUSED = true` 与 `effectiveEnabled()`，`load()` 恒返回未开启，`WakeService.start` / `resumeIfArmed` 入口直接返回。唤醒相关的 Kotlin 类与内置模型保留，恢复时打开 `PAUSED` 即可。
+- **文档**：`docs/configuration.md` 与 `workdive.example.toml` 说明 `[wake]` 为「本版本暂停、仅保留兼容」。
+
+### 测试
+- `tests/contracts_suite.rs::voice_wake_up_stays_paused_even_when_the_config_asks_for_it`：`[wake] enabled = true` 与 legacy `wake_enabled = true` 均不再产生有效唤醒，`ControlConfig` 字段恒为关闭。
+- 设置窗口测试 `speech_page_no_longer_offers_the_wake_controls`；`invalid_wake_word_is_refused_by_the_config_boundary` 补断言已保存的 `[wake]` 不生效。
+- Android `WakeWordTest.wakeUpStaysPausedEvenWhenTheStoredSwitchSaysOn`。
+
 ## v0.7.30 — 2027-01-02
 
 修复「云端语音没有密钥却能被保存，导致下次启动报缺少环境变量」的问题。

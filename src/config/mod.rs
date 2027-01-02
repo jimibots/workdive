@@ -1118,34 +1118,12 @@ impl AppConfig {
         Ok(config)
     }
 
-    /// Fold `[wake]` and the legacy `[control] wake_*` keys into one
-    /// effective setting: `[wake].enabled` wins; otherwise a legacy
-    /// `control.wake_enabled` maps to the transcript engine with
-    /// same-utterance matching, preserving the old behaviour exactly.
+    /// Voice wake-up is paused in this release: the `[wake]` section and the
+    /// legacy `[control] wake_*` keys still parse and validate, but they no
+    /// longer arm anything. Every route (microphone gate, transcript prefix,
+    /// HUD prompt) reads `enabled = false`, so a saved `enabled = true` stays
+    /// inert until the feature is turned back on.
     pub fn wake_effective(&self) -> EffectiveWake {
-        if self.wake.enabled {
-            return EffectiveWake {
-                enabled: true,
-                engine: self.wake.engine,
-                mode: self.wake.mode,
-                words: self.wake.words.clone(),
-                command_window_ms: self.wake.command_window_ms,
-                threshold: self.wake.threshold,
-                score: self.wake.score,
-            };
-        }
-        if self.control.wake_enabled {
-            let defaults = WakeSettings::default();
-            return EffectiveWake {
-                enabled: true,
-                engine: WakeEngine::Transcript,
-                mode: WakeMode::SameUtterance,
-                words: self.control.wake_words.clone(),
-                command_window_ms: defaults.command_window_ms,
-                threshold: defaults.threshold,
-                score: defaults.score,
-            };
-        }
         EffectiveWake::default()
     }
 

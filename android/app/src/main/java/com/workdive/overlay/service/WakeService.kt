@@ -59,6 +59,8 @@ class WakeService : Service() {
 
         /** Start (or refresh) the armed listener; no-op when the word is unknown. */
         fun start(context: Context) {
+            // Voice wake-up is paused in this release: never arm the listener.
+            if (WakePrefs.PAUSED) return
             val prefs = WakePrefs.load(context)
             if (!prefs.enabled || !VoiceInput.hasMicPermission(context)) return
             val intent = Intent(context, WakeService::class.java).apply { action = ACTION_WAKE_ON }
@@ -75,6 +77,7 @@ class WakeService : Service() {
          * command window is not already open.
          */
         fun resumeIfArmed(context: Context) {
+            if (WakePrefs.PAUSED) return
             val prefs = WakePrefs.load(context)
             if (!prefs.enabled || !VoiceInput.hasMicPermission(context)) return
             if (AgentSession.state.value.running) return
