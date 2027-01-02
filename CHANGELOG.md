@@ -6,6 +6,23 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.30 — 2027-01-02
+
+修复「云端语音没有密钥却能被保存，导致下次启动报缺少环境变量」的问题。
+
+### 修复
+- **云端语音无密钥不再允许保存**（`src/overlay/settings.rs::save_cloud_speech`）：保存前用候选 `openai-transcribe` 配置试解析一次凭据（`EnvFileStore::resolve`）；非本机地址且既未输入新密钥、该提供商也没有已存 `credential_name` 时，提示「请先填写 API 密钥：该云端语音服务没有密钥将无法使用。」（新 i18n 键 `SettingsCloudKeyRequired`，7 语言 + ASCII）并拒绝保存。本机回环地址仍可无密钥保存。之前保存会把 `routing.speech` 绑定到一个没有密钥的 `cloud-speech`，守护进程启动时即报 `Missing environment variable OPENAI_API_KEY for profile 'OPENAI_API_KEY'` 而无法工作。
+- **保存前清掉旧提示**：`save_cloud_speech` 开头把 `notice` 置空，复用同一个窗口连续保存时，上一次的提示不会冒充本次结果。
+- **缺失密钥报错点名的是提供商而不是变量**（`src/models/routing.rs::RoutePlan::bind`）：`EnvFileStore::resolve` 只知道凭据变量名，会把 profile 字段填成变量名本身；现在 `bind` 把它改写为路由指向的提供商名（如 `cloud-speech`），报错变成 `... for profile 'cloud-speech'`，可直接定位到该改哪个配置块。
+
+### 测试
+- 设置窗口单测 `cloud_speech_without_any_key_is_refused_so_the_route_never_fails_at_start`：无密钥保存被拒且配置不变（仍是 `local-stt`）；回环地址无密钥可保存。
+- 路由测试 `missing_key_for_a_named_provider_names_the_provider_not_the_variable`。
+- i18n：`MsgKey::ALL` 471 → 472。
+
+### 本机配置
+- `~/.config/workdive/workdive.toml` 的 `routing.speech` 已由 `cloud-speech`（无密钥）改回 `local-stt`（SenseVoice），并移除空的 `[providers.cloud-speech]`；原文件备份为 `workdive.toml.bak-20270102-153446`。
+
 ## v0.7.29 — 2027-01-02
 
 桌面端与 Android 端语音唤醒（P0）：新增 sherpa-onnx 流式关键词检测作为声学门控，听到内置唤醒词后才把音频交给识别器；唤醒前不转写、不出网、不落盘。

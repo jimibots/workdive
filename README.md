@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.29"><img alt="Release v0.7.29" src="https://img.shields.io/badge/release-v0.7.29-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.30"><img alt="Release v0.7.30" src="https://img.shields.io/badge/release-v0.7.30-D94E28?style=flat-square"></a>
   <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.29 overview: desktop agent and Android app sharing one engine" src="assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.30 overview: desktop agent and Android app sharing one engine" src="assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.29 architecture: desktop runtime and Android agent paths" src="assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.30 architecture: desktop runtime and Android agent paths" src="assets/workdive-architecture.png" width="880">
 
-<sub>Top: the desktop agent and the Android app share one engine (v0.7.29). Bottom: the three lanes of trust — entry points, the local single-writer runtime with its Confirm gate, and the platform backends; on Android, accessibility screenshots replace the screen-share consent dialog.</sub>
+<sub>Top: the desktop agent and the Android app share one engine (v0.7.30). Bottom: the three lanes of trust — entry points, the local single-writer runtime with its Confirm gate, and the platform backends; on Android, accessibility screenshots replace the screen-share consent dialog.</sub>
 
 </div>
 
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 Official prebuilt binaries and `SHA256SUMS` are published only on [Gitee Releases](https://gitee.com/jimibot/workdive/releases); third-party downloads are unaffiliated, so verify hashes before running.
 
 <details>
-<summary>v0.7.29 prebuilt archives and first-run notes</summary>
+<summary>v0.7.30 prebuilt archives and first-run notes</summary>
 
 | Platform | Archive | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ Same deterministic task — enter `123+456=` on a calculator and press Enter (9 
 | --- | --- | --- | --- | --- | --- |
 | **A. One action per turn** (pre-0.7.2 default) | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. Guarded block: 9 clicks** (per-step capture + verify) | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. Fast block: whole string + Enter** (0.7.29) | 1 | **1.25 s** | 2 | 0 | — |
+| **C. Fast block: whole string + Enter** (0.7.30) | 1 | **1.25 s** | 2 | 0 | — |
 | **D. Fast block: 9 key steps** (still one closing frame) | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C is **11.0 s → 1.25 s (~8.8×)**: one model round trip, the whole expression typed once, one frame at the start and one at the end; against B it is **28.3 s → 1.25 s (~22×)**, because a fast block skips per-step captures and cloud verification;

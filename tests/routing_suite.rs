@@ -3155,3 +3155,24 @@ fn a_chat_provider_bound_as_decide_resolves_to_a_local_first_composite() {
     let plan = RoutePlan::resolve(&app, &Catalog::builtin()).unwrap();
     assert_eq!(plan.decide, DecisionPlan::Local);
 }
+
+#[test]
+fn missing_key_for_a_named_provider_names_the_provider_not_the_variable() {
+    // The store only knows the credential variable; the startup error must
+    // name the provider the user configured (here `cloud-speech`), so the
+    // message says what to fix instead of repeating OPENAI_API_KEY twice.
+    let source = "version = 1\n[routing]\nspeech = 'cloud-speech'\nbrain = 'disabled'\nverify = 'os'\n[providers.cloud-speech]\nkind = 'openai-transcribe'\nendpoint = 'https://api.openai.com/v1'\nmodel = 'whisper-1'\n";
+    let app = workdive::config::AppConfig::from_toml_str(source).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = workdive::config::EnvFileStore::new(dir.path().join("absent-env"));
+    let error = workdive::models::routing::build_models_for_app(&app, &store)
+        .err()
+        .expect("missing key must fail");
+    let text = error.to_string();
+    assert!(
+        text.contains("'cloud-speech'"),
+        "expected provider name in: {text}"
+    );
+    assert!(text.contains("OPENAI_API_KEY"), "{text}");
+    assert!(!text.contains("'OPENAI_API_KEY'"), "{text}");
+}

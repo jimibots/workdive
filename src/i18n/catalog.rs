@@ -3854,6 +3854,15 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Chave API",
             "API-ключ",
         ],
+        SettingsCloudKeyRequired => [
+            "Enter an API key first: this cloud speech endpoint needs one.",
+            "请先填写 API 密钥：该云端语音服务没有密钥将无法使用。",
+            "先に API キーを入力してください。このクラウド音声にはキーが必要です。",
+            "먼저 API 키를 입력하세요. 이 클라우드 음성 서비스에는 키가 필요합니다.",
+            "Introduce una clave API primero: este servicio en la nube la necesita.",
+            "Informe uma chave API primeiro: este serviço na nuvem precisa dela.",
+            "Сначала введите API-ключ: этому облачному сервису речи он нужен.",
+        ],
         SettingsLocalSpeech => [
             "Local speech model",
             "本地语音模型",
@@ -7753,6 +7762,15 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Clave API",
             "Chave API",
             "API klyuch",
+        ],
+        SettingsCloudKeyRequired => [
+            "Enter an API key first for this cloud speech endpoint",
+            "Qing xian tianxie API miyao",
+            "Mazu API ki wo nyuuryoku",
+            "Meonjeo API ki reul ipryeok",
+            "Introduce una clave API primero",
+            "Informe uma chave API primeiro",
+            "Snachala vvedite API-klyuch",
         ],
         SettingsLocalSpeech => [
             "Local speech model",

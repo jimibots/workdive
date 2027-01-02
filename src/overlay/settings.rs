@@ -1062,6 +1062,7 @@ impl SettingsWindow {
                 return;
             }
         }
+        self.notice = None;
         let endpoint = self.cloud_endpoint();
         let model = self.cloud_model();
         if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
@@ -1076,8 +1077,26 @@ impl SettingsWindow {
             }
             Some(name)
         } else {
-            None
+            // An earlier save may have stored a key under this provider. If
+            // there is none and the endpoint is not a local/keyless server,
+            // binding this provider would leave the speech route without a
+            // credential and the daemon unable to start.
+            self.cfg
+                .providers
+                .get("cloud-speech")
+                .and_then(|p| p.credential_name.clone())
         };
+        let candidate = ProviderConfig {
+            kind: "openai-transcribe".into(),
+            endpoint: Some(endpoint.clone()),
+            model: Some(model.clone()),
+            credential_name: credential.clone(),
+            ..Default::default()
+        };
+        if !matches!(self.store.resolve(&candidate), Ok(_)) {
+            self.notice = Some(self.text(K::SettingsCloudKeyRequired).to_owned());
+            return;
+        }
         self.cloud = SpeechCloud::Done { endpoint, model };
         self.set_local_speech();
         if let Some(credential) = credential
@@ -2544,6 +2563,30 @@ mod tests {
             "sk-cloud"
         );
         assert!(!std::fs::read_to_string(&path).unwrap().contains("sk-cloud"));
+    }
+
+    #[test]
+    fn cloud_speech_without_any_key_is_refused_so_the_route_never_fails_at_start() {
+        let (_dir, path, mut w) = fixture();
+        w.set_section(Section::Speech);
+        // Endpoint left at its default OpenAI host, no key typed.
+        assert_eq!(click(&mut w, SettingsHit::CloudSave), SettingsEvent::None);
+        assert_eq!(
+            w.notice.as_deref(),
+            Some("Enter an API key first: this cloud speech endpoint needs one.")
+        );
+        let saved = AppConfig::from_file(&path).unwrap();
+        assert!(!saved.providers.contains_key("cloud-speech"));
+        assert_eq!(saved.routing.speech.provider(), "local-stt");
+        // A local (loopback) endpoint is keyless and still saves.
+        w.cloud = SpeechCloud::Done {
+            endpoint: "http://127.0.0.1:18190/v1".into(),
+            model: "sensevoice".into(),
+        };
+        assert_eq!(click(&mut w, SettingsHit::CloudSave), SettingsEvent::None);
+        assert_eq!(w.notice.as_deref(), Some("Settings saved."));
+        let saved = AppConfig::from_file(&path).unwrap();
+        assert_eq!(saved.routing.speech.provider(), "cloud-speech");
     }
 
     #[test]

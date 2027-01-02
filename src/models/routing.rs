@@ -489,7 +489,16 @@ impl super::RoutePlan {
             .into();
             validate(&profile)?;
             let key = store
-                .resolve(&provider)?
+                .resolve(&provider)
+                .map_err(|error| match error {
+                    // The store only knows the credential variable, so name the
+                    // route (the provider the user configured) in the message.
+                    ModelError::MissingEnv { variable, .. } => ModelError::MissingEnv {
+                        variable,
+                        profile: route.provider_name.clone(),
+                    },
+                    other => other,
+                })?
                 .0
                 .map(|s| Secret(s.expose().to_owned()));
             let billing = Billing::new(route, &meter, &pending);
