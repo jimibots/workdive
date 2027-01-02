@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.31"><img alt="Release v0.7.31" src="https://img.shields.io/badge/release-v0.7.31-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.32"><img alt="Release v0.7.32" src="https://img.shields.io/badge/release-v0.7.32-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.31 개요: 데스크톱 에이전트와 Android 앱이 하나의 엔진을 공유" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.32 개요: 데스크톱 에이전트와 Android 앱이 하나의 엔진을 공유" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.31 아키텍처: 데스크톱 런타임과 Android 에이전트 경로" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.32 아키텍처: 데스크톱 런타임과 Android 에이전트 경로" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>위: 데스크톱 에이전트와 Android 앱은 하나의 엔진을 공유합니다(v0.7.31). 아래: 세 개의 신뢰 경계 — 진입점, Confirm 게이트가 있는 로컬 단일 작성자 런타임, 플랫폼 백엔드. Android에서는 접근성 스크린샷이 화면 공유 동의 대화상자를 대신합니다.</sub>
+<sub>위: 데스크톱 에이전트와 Android 앱은 하나의 엔진을 공유합니다(v0.7.32). 아래: 세 개의 신뢰 경계 — 진입점, Confirm 게이트가 있는 로컬 단일 작성자 런타임, 플랫폼 백엔드. Android에서는 접근성 스크린샷이 화면 공유 동의 대화상자를 대신합니다.</sub>
 
 </div>
 
@@ -102,7 +102,7 @@ WorkDive는 로컬에서 동작하는 데스크톱 제어 에이전트입니다.
 | --- | --- |
 | `desktop_observe` | HUD를 뺀 JPEG와 모니터 지오메트리를 캡처; `monitor_id`, `max_size`, `roi`, `since_observation_id`를 받습니다. |
 | `desktop_act` | 액션 하나, Update 또는 가드된 `workflow`(1~12단계, 각 단계 개별 심사, 선택적 `checkpoints`)를 관측 엔벨로프와 함께 제출; `return_observation`은 실행 후 프레임을 붙입니다. `guide`는 데스크톱 입력을 막고, `dry_run`은 계획만 돌려주며, `step_confirm`과 파괴적 작업은 로컬 확인을 요구합니다. |
-| `overlay_annotate` | 최대 64개 도형 추가 — `circle`, `ellipse`, `box`, `arrow`, `line`, `curve`(2~64개 점의 매끄러운 스플라인 곡선), `label` — 각각 선택적 `color`(`ink`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `brown`, `white`, `black`, `grey`, `cyan`)와 `fill` 반투명 채우기를 받습니다. 빈 목록은 캔버스를 비웁니다. `guide` 모드에서만 사용할 수 있습니다. |
+| `overlay_annotate` | 최대 64개 도형 추가 — `circle`, `ellipse`, `box`, `arrow`, `line`, `curve`(2~64개 점의 매끄러운 스플라인 곡선), `label`(여러 줄 텍스트), `formula`(RaTeX로 로컬 조판하는 LaTeX 수식) — 각각 선택적 `color`(`ink`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `brown`, `white`, `black`, `grey`, `cyan`)와 `fill` 반투명 채우기를 받습니다. 빈 목록은 캔버스를 비웁니다. `guide` 모드에서만 사용할 수 있습니다. |
 | `session_status` | 현재 세션 상태와 리비전 카운터를 읽습니다. |
 | `session_resume` | 제어가 재개되었는지 읽기 전용으로 확인합니다. 일시정지, 중지, 편집, 대기 중인 검토는 해제할 수 없습니다. |
 | `session_stop` | 자동화를 멈추고, 눌린 입력을 풀고, 오디오를 비웁니다. |
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 공식 사전 빌드 바이너리와 `SHA256SUMS`는 [Gitee Releases](https://gitee.com/jimibot/workdive/releases)에만 공개됩니다. 제3자 다운로드 사이트는 본 프로젝트와 무관하므로 실행 전에 해시를 확인하십시오.
 
 <details>
-<summary>v0.7.31 사전 빌드 아카이브와 첫 실행 안내</summary>
+<summary>v0.7.32 사전 빌드 아카이브와 첫 실행 안내</summary>
 
 | 플랫폼 | 아카이브 | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # 로컬 환경 점검
 | --- | --- | --- | --- | --- | --- |
 | **A. 턴마다 동작 하나**(0.7.2 이전 기본) | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. guarded 블록: 클릭 9회**(단계마다 캡처 + 검증) | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. fast 블록: 문자열 전체 + Enter**(0.7.31) | 1 | **1.25 s** | 2 | 0 | — |
+| **C. fast 블록: 문자열 전체 + Enter**(0.7.32) | 1 | **1.25 s** | 2 | 0 | — |
 | **D. fast 블록: 키 단계 9개**(그래도 마지막에 한 프레임) | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C는 **11.0 s → 1.25 s(약 8.8배)**: 모델 왕복 1회, 식을 한 번에 입력, 시작과 끝에 각각 프레임 1장. B와 비교하면 **28.3 s → 1.25 s(약 22배)** 이며, fast 블록은 단계별 캡처와 클라우드 검증을 건너뛰기 때문입니다.

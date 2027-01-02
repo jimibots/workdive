@@ -34,7 +34,8 @@ pub(super) fn uses_frame_coordinates(update: &Update) -> bool {
             | Action::Arrow { .. }
             | Action::Line { .. }
             | Action::Curve(_)
-            | Action::Label { .. } => true,
+            | Action::Label { .. }
+            | Action::Formula { .. } => true,
             Action::Inspect { target: None }
             | Action::Clear
             | Action::Stop

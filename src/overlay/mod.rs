@@ -788,6 +788,16 @@ pub enum OverlayShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<ShapeColor>,
     },
+    /// A LaTeX math formula (rendered locally with RaTeX) placed at `at`.
+    /// `size_px` is the em height in pixels; `None` uses the standard 22 px.
+    Formula {
+        at: NormPoint,
+        latex: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_px: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<ShapeColor>,
+    },
 }
 
 fn is_zero(value: &f64) -> bool {

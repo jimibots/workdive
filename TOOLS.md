@@ -22,7 +22,7 @@
 | `task` | 命名或清除屏幕上方的任务名 | `name`, `lasting` | 只读 |
 | `look_back` | 回看 0–60 秒前的屏幕帧 | `seconds_ago` | 只读 |
 | `stop` | 立即终止 WorkDive 会话；仅用于停止，不用于正常完成任务 | — | 控制 |
-| `circle` / `ellipse` / `box` / `arrow` / `line` / `curve` / `label` | 在屏幕上绘制标注形状 | 各形状参数（`center`, `radius_px`, `bounds`, `from`, `to`, `points`, `at`, `text` 等） | 只读（仅标注） |
+| `circle` / `ellipse` / `box` / `arrow` / `line` / `curve` / `label` / `formula` | 在屏幕上绘制标注形状；`label.text` 可含换行显示多行文字，`formula` 用 LaTeX 排版数学公式（本地 RaTeX，无需联网） | 各形状参数（`center`, `radius_px`, `bounds`, `from`, `to`, `points`, `at`, `text`, `latex`, `size_px` 等） | 只读（仅标注） |
 | `annotate` | 一次提交多个标注形状（每轮最多一次，最多 64 个形状） | `shapes` | 只读（仅标注） |
 | `clear` | 清除所有标注 | — | 只读 |
 | `action_block` | 一次提交 1–16 步顺序动作，步间不再等模型往返 | `steps`（每项为 `move` / `click` / `type_text` / `press_key` / `scroll` / `wait` 之一） | 每步仍过准入与审查；失败中止后续 |

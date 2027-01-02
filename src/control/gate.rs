@@ -383,6 +383,7 @@ pub(super) fn acts_on_desktop(update: &Update) -> bool {
             | Action::Line { .. }
             | Action::Curve(_)
             | Action::Label { .. }
+            | Action::Formula { .. }
             | Action::Clear => false,
         },
         Update::Begin(_) | Update::Delta(_) | Update::Cancelled(_) | Update::SceneDelta { .. } => {
@@ -969,6 +970,7 @@ pub(super) fn action_classes(update: &Update) -> Vec<crate::config::ActionClass>
             | Action::Line { .. }
             | Action::Curve(_)
             | Action::Label { .. }
+            | Action::Formula { .. }
             | Action::Clear,
         ) => vec![ActionClass::Annotate],
         Update::Ready(

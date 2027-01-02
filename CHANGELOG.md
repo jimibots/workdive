@@ -6,6 +6,25 @@
 版本号递增与 Gitee 发行版**不同步**：每次改动只递增版本号并记入本文件，
 Gitee 发行版（Release）由维护者**不定期手工发布**，不会每次改动都自动创建。
 
+## v0.7.32 — 2027-01-02
+
+屏幕上可以显示多行文字和数学公式。
+
+### 新增
+- **`formula` 标注形状与单工具**（`src/overlay/mod.rs` `OverlayShape::Formula`、`src/control/mod.rs` `Action::Formula`）：在归一化坐标 `at` 处排一个 LaTeX 数学公式，字段 `at`、`latex`（≤2000 字符、非空、无控制符）、可选 `size_px`（10–96，默认 22 像素 em）、可选 `color`。`annotate` 的 `shapes` 与单工具 `formula` 都接受；`tools.rs` / `mcp.rs`（`overlay_annotate` 与 `desktop_act`）/ `validation` / `canvas` / `gate` / `admission` / `history` 全链路同步。
+- **本地排版、零联网**（`src/overlay/render.rs::typeset_formula`）：用纯 Rust 的 RaTeX（`ratex-parser` / `ratex-layout` / `ratex-render` / `ratex-types`）把 LaTeX 转成透明 PNG 再合成到 HUD 画布，公式画在深色圆角卡片里、按显示器缩放；内置 KaTeX 字体，支持 `\frac`、`\sqrt`、上下标、积分、`aligned` 多行对齐，以及 `\text{中文}`（走系统 CJK 字体回退）。非法 LaTeX 只记日志并跳过该形状，不影响同屏其他标注。
+- **多行文字**：`label.text` 本来就按 `\n` 换行，本次在工具描述与文档里写明可写多行笔记，并补了「两行比一行高」的渲染测试；多行 `label` 与 `formula` 可同屏混排。
+- 依赖：`Cargo.toml` 增加 4 个 `ratex-*` crate；`tiny-skia` 打开 `png-format` 特性用于解码公式 PNG。
+
+### 许可与文档
+- `NOTICE` 增加 RaTeX（MIT）与 KaTeX 字体（OFL-1.1）条目；新增 `THIRD_PARTY_LICENSES/ratex-MIT.txt`、`THIRD_PARTY_LICENSES/OFL-katex-fonts.txt`。
+- 七份 README 的 `overlay_annotate` 行、`docs/cli-and-tui.md`、`docs/system-design.zh-CN.md`、`TOOLS.md` 补 `formula` 与多行 `label` 说明。
+
+### 测试
+- `models::brain::tools::tests::formula_tool_and_annotate_formula_shape_parse_latex_and_size`：单工具与 `annotate` 内解析、`aligned` 源码、尺寸/颜色、带索引路径的拒绝。
+- `overlay::render::tests::typeset_formula_returns_ink_for_latex_and_none_for_garbage`：标准二次公式出像素、坏 LaTeX 返回 None。
+- `overlay::render::tests::annotations_draw_a_formula_and_multiline_labels_without_failing`：青色公式墨迹、坏公式被跳过、两行标签比一行高。
+
 ## v0.7.31 — 2027-01-02
 
 暂时停用语音唤醒（桌面端与 Android 端），语音输入回到「直接说话即指令」。

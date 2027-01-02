@@ -61,6 +61,17 @@ pub(super) fn changes(update: &Update) -> Option<Vec<OverlayShape>> {
             text: text.clone(),
             color: *color,
         }],
+        Update::Ready(Action::Formula {
+            at,
+            latex,
+            size_px,
+            color,
+        }) => vec![OverlayShape::Formula {
+            at: *at,
+            latex: latex.clone(),
+            size_px: *size_px,
+            color: *color,
+        }],
         _ => return None,
     })
 }

@@ -72,7 +72,7 @@ If any are found, WorkDive lists them dynamically under setup step 2 (machines w
 | --- | --- |
 | `desktop_observe` | Capture a HUD-excluded screenshot and display geometry (`monitor_id`, `max_size` optional). |
 | `desktop_act` | Submit one pointer/key/wait action or semantic update (`envelope` fences stale coordinates; risky clicks wait at `Confirm`). |
-| `overlay_annotate` | Draw click-through highlights (`circle`, `ellipse`, `box`, `arrow`, `line`, `curve`, `label`; optional `color` and `fill`; up to 64 shapes per call) or clear with an empty list. |
+| `overlay_annotate` | Draw click-through highlights (`circle`, `ellipse`, `box`, `arrow`, `line`, `curve`, `label` with multi-line text, `formula` for LaTeX math typeset locally with RaTeX; optional `color` and `fill`; up to 64 shapes per call) or clear with an empty list. |
 | `session_status` | Read current state (`Active`, `Paused`, `Reviewing`, etc.) and revision counters. |
 | `session_resume` | Read-only check of whether control has resumed; cannot clear pause, stop, edit or a pending review. |
 | `session_stop` | Halt automation, release held inputs, and flush pending audio immediately. |

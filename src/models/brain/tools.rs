@@ -25,7 +25,7 @@ impl FinishOnSuccess {
     fn for_tool(name: &str) -> Self {
         match name {
             "annotate" | "circle" | "ellipse" | "box" | "arrow" | "line" | "curve" | "label"
-            | "clear" | "key" | "text" | "move" => Self::OnExecuted,
+            | "formula" | "clear" | "key" | "text" | "move" => Self::OnExecuted,
             "click" | "drag" | "scroll" => Self::OnConfirmed,
             _ => Self::Never,
         }
@@ -211,16 +211,26 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         ),
         function(
             "label",
-            &drawing("Place a text label at a point in [0,1]."),
+            &drawing(
+                "Place a text label at a point in [0,1]. The text may contain line breaks for a multi-line note.",
+            ),
             json!({"at":point,"text":string,"color":color}),
             &["at", "text"],
         ),
         function(
+            "formula",
+            &drawing(
+                "Typeset a LaTeX math formula (e.g. \\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}, \\int_0^1 x^2\\,dx, aligned systems) at a point in [0,1]. Use it whenever the operator asks to write or solve a formula on screen.",
+            ),
+            json!({"at":point,"latex":{"type":"string","description":"LaTeX math source, e.g. \"E = mc^2\" or \"\\\\frac{1}{2}\". Max 2000 characters."},"size_px":{"type":"number","description":"Em height in pixels, 10 to 96; default 22."},"color":color}),
+            &["at", "latex"],
+        ),
+        function(
             "annotate",
-            "Draw shapes in one update (a drawing is ONE annotate call per turn). Points use [0,1], boxes use desktop pixels, radii are pixels > 0. Each shape takes an optional color (ink, red, orange, yellow, green, blue, purple, pink, brown, white, black, grey, cyan) for the pen and label text. Use curve for organic outlines (petals, clothing, hair), ellipse for ovals and rounded forms, circle, line, arrow, box and label for the rest; fill gives a translucent wash. A drawing that needs more than 64 shapes: put the most important shapes first — a second call in the same turn is not possible yet.",
+            "Draw shapes in one update (a drawing is ONE annotate call per turn). Points use [0,1], boxes use desktop pixels, radii are pixels > 0. Each shape takes an optional color (ink, red, orange, yellow, green, blue, purple, pink, brown, white, black, grey, cyan) for the pen and label text. Use curve for organic outlines (petals, clothing, hair), ellipse for ovals and rounded forms, circle, line, arrow, box and label for the rest; fill gives a translucent wash. label text may contain line breaks for a multi-line note; formula typesets LaTeX math (e.g. \\frac{1}{2}, x^2, aligned systems) at a point. A drawing that needs more than 64 shapes: put the most important shapes first — a second call in the same turn is not possible yet.",
             json!({"shapes":{
                 "type":"array",
-                "description":"1 to 64 overlay shapes; each item supplies one of circle, ellipse, box, arrow, line, curve or label, with an optional color.",
+                "description":"1 to 64 overlay shapes; each item supplies one of circle, ellipse, box, arrow, line, curve, label or formula, with an optional color.",
                 "items":{"type":"object","properties":{
                     "circle":{"type":"object","properties":{
                         "center":point,"radius_px":{"type":"number"},"color":color,"fill":fill
@@ -233,7 +243,8 @@ pub(in crate::models) fn declarations(motor: super::MotorMode) -> Vec<Value> {
                     "arrow":{"type":"object","properties":{"from":point,"to":point,"color":color},"required":["from","to"]},
                     "line":{"type":"object","properties":{"from":point,"to":point,"width_px":{"type":"number"},"color":color},"required":["from","to"]},
                     "curve":{"type":"object","properties":{"points":{"type":"array","items":point,"minItems":2,"maxItems":64},"closed":{"type":"boolean"},"fill":{"type":"boolean"},"color":color},"required":["points"]},
-                    "label":{"type":"object","properties":{"at":point,"text":string,"color":color},"required":["at","text"]}
+                    "label":{"type":"object","properties":{"at":point,"text":string,"color":color},"required":["at","text"]},
+                    "formula":{"type":"object","properties":{"at":point,"latex":{"type":"string"},"size_px":{"type":"number"},"color":color},"required":["at","latex"]}
                 }}
             }}),
             &["shapes"],
@@ -721,6 +732,41 @@ fn shape_color(
     }
 }
 
+/// LaTeX source for a formula shape: non-blank, bounded length, no control
+/// characters other than ordinary whitespace.
+fn formula_latex(value: &Value, field: &str) -> Result<String, ModelError> {
+    let Some(text) = value.as_str() else {
+        return Err(invalid(format!("{field} must be a string")));
+    };
+    if text.trim().is_empty() {
+        return Err(invalid(format!("{field} must not be blank")));
+    }
+    if text.chars().count() > 2000 {
+        return Err(invalid(format!("{field} must be at most 2000 characters")));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(invalid(format!(
+            "{field} must not contain control characters"
+        )));
+    }
+    Ok(text.to_owned())
+}
+
+fn formula_size(body: &Value, field: &str) -> Result<Option<f64>, ModelError> {
+    match body.get("size_px") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => match value.as_f64() {
+            Some(size) if size.is_finite() && (10.0..=96.0).contains(&size) => Ok(Some(size)),
+            _ => Err(invalid(format!(
+                "{field}.size_px must be a number in [10, 96]"
+            ))),
+        },
+    }
+}
+
 fn shape_fill(body: &Value, field: &str) -> Result<bool, ModelError> {
     match body.get("fill") {
         None | Some(Value::Null) => Ok(false),
@@ -763,15 +809,17 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
     let prefix = format!("shapes[{index}]");
     let Some(entries) = value.as_object().filter(|entries| entries.len() == 1) else {
         return Err(invalid(format!(
-            "{prefix} must be an object specifying exactly one of circle, ellipse, box, arrow, line, curve or label"
+            "{prefix} must be an object specifying exactly one of circle, ellipse, box, arrow, line, curve, label or formula"
         )));
     };
     let (kind, body) = entries.iter().next().expect("checked len == 1");
     let kind = match kind.as_str() {
-        "circle" | "ellipse" | "box" | "arrow" | "line" | "curve" | "label" => kind.as_str(),
+        "circle" | "ellipse" | "box" | "arrow" | "line" | "curve" | "label" | "formula" => {
+            kind.as_str()
+        }
         _ => {
             return Err(invalid(format!(
-                "{prefix} must specify one of circle, ellipse, box, arrow, line, curve or label"
+                "{prefix} must specify one of circle, ellipse, box, arrow, line, curve, label or formula"
             )));
         }
     };
@@ -846,8 +894,14 @@ fn overlay_shape(value: &Value, index: usize) -> Result<OverlayShape, ModelError
                 .ok_or_else(|| invalid(format!("{prefix}.label.text must be a string")))?,
             color: shape_color(body, &format!("{prefix}.label"))?,
         }),
+        "formula" => Ok(OverlayShape::Formula {
+            at: point(&body["at"], &format!("{prefix}.formula.at"))?,
+            latex: formula_latex(&body["latex"], &format!("{prefix}.formula.latex"))?,
+            size_px: formula_size(body, &format!("{prefix}.formula"))?,
+            color: shape_color(body, &format!("{prefix}.formula"))?,
+        }),
         _ => Err(invalid(format!(
-            "{prefix} must specify one of circle, ellipse, box, arrow, line, curve or label"
+            "{prefix} must specify one of circle, ellipse, box, arrow, line, curve, label or formula"
         ))),
     }
 }
@@ -1092,6 +1146,12 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
         "label" => Action::Label {
             at: point(&args["at"], "at")?,
             text: string("text")?,
+            color: shape_color(&args, "color")?,
+        },
+        "formula" => Action::Formula {
+            at: point(&args["at"], "at")?,
+            latex: formula_latex(&args["latex"], "latex")?,
+            size_px: formula_size(&args, "formula")?,
             color: shape_color(&args, "color")?,
         },
         _ => {
@@ -1370,6 +1430,66 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("width_px"), "{err}");
+    }
+
+    #[test]
+    fn formula_tool_and_annotate_formula_shape_parse_latex_and_size() {
+        // Single tool: latex required, size defaults to None.
+        assert_eq!(
+            update(
+                "formula",
+                json!({"at":{"x":0.5,"y":0.4},"latex":"E = mc^2"})
+            )
+            .unwrap(),
+            Update::Ready(Action::Formula {
+                at: NormPoint { x: 0.5, y: 0.4 },
+                latex: "E = mc^2".into(),
+                size_px: None,
+                color: None,
+            })
+        );
+        // Inside annotate: aligned system, explicit size and colour.
+        let parsed = update(
+            "annotate",
+            json!({"shapes":[{"formula":{
+                "at":{"x":0.2,"y":0.2},
+                "latex":"\\begin{aligned}x+y&=3\\\\x-y&=1\\end{aligned}",
+                "size_px":30,
+                "color":"cyan"
+            }}]}),
+        )
+        .unwrap();
+        let Update::SceneDelta { changes, .. } = parsed else {
+            panic!("expected scene delta");
+        };
+        assert!(matches!(
+            &changes[0],
+            OverlayShape::Formula { latex, size_px: Some(30.0), color: Some(crate::overlay::ShapeColor::Cyan), .. }
+                if latex.contains("aligned")
+        ));
+        // Rejections carry the indexed path, never the payload.
+        for (args, hint) in [
+            (json!({"at":{"x":0.5,"y":0.5},"latex":"  "}), "latex"),
+            (json!({"at":{"x":0.5,"y":0.5}}), "latex"),
+            (
+                json!({"at":{"x":0.5,"y":0.5},"latex":"x","size_px":200}),
+                "size_px",
+            ),
+            (
+                json!({"at":{"x":0.5,"y":0.5},"latex":"x","size_px":"big"}),
+                "size_px",
+            ),
+            (json!({"at":{"x":0.5,"y":0.5},"latex":"x\u{7}"}), "latex"),
+        ] {
+            let err = update("formula", args).unwrap_err().to_string();
+            assert!(err.contains(hint), "{hint}: {err}");
+        }
+        let err = update(
+            "annotate",
+            json!({"shapes":[{"formula":{"at":{"x":0.5,"y":0.5},"latex":""}}]}),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("shapes[0].formula.latex"), "{err}");
     }
 
     #[test]

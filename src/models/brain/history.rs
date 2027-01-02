@@ -34,6 +34,7 @@ pub(in crate::models) fn guide_tool(name: &str) -> bool {
             | "line"
             | "curve"
             | "label"
+            | "formula"
             | "annotate"
             | "clear"
     )

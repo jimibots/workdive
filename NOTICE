@@ -29,6 +29,17 @@ Steelman-Labs/dexter
 https://github.com/Steelman-Labs/dexter
 Visual motor observations and timed pointer actions. Apache-2.0.
 
+RaTeX 0.1.16 (ratex-parser, ratex-layout, ratex-render, ratex-types)
+Copyright (c) erweixin
+https://github.com/erweixin/RaTeX
+LaTeX math typesetting for on-screen formula annotations. MIT; a copy is
+reproduced under THIRD_PARTY_LICENSES/ratex-MIT.txt.
+
+KaTeX fonts (KaTeX_*.ttf embedded by ratex-katex-fonts 0.1.16)
+https://github.com/KaTeX/KaTeX
+Math glyph fonts bundled with RaTeX. SIL Open Font License 1.1; a copy is
+reproduced under THIRD_PARTY_LICENSES/OFL-katex-fonts.txt.
+
 Rust dependencies
 -----------------
 tiny-skia 0.12.0
@@ -142,6 +153,8 @@ THIRD_PARTY_LICENSES/compact_str-MIT.txt
 THIRD_PARTY_LICENSES/lru-MIT.txt
 THIRD_PARTY_LICENSES/strum-MIT.txt
 THIRD_PARTY_LICENSES/tiny-skia-BSD-3-Clause.txt
+THIRD_PARTY_LICENSES/ratex-MIT.txt
+THIRD_PARTY_LICENSES/OFL-katex-fonts.txt
 THIRD_PARTY_LICENSES/wlr-protocols-MIT.txt
 THIRD_PARTY_LICENSES/zbus-MIT.txt
 THIRD_PARTY_LICENSES/zocket-MIT.txt

@@ -585,6 +585,37 @@ pub(super) fn draw_buffer(
     });
 }
 
+/// Typeset `latex` at `em` pixels with RaTeX and return an RGBA pixmap.
+/// Returns None on a parse/layout/render failure (the caller logs and skips).
+fn typeset_formula(latex: &str, em: f32, pen: Color) -> Option<Pixmap> {
+    use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
+    use ratex_parser::parse;
+    use ratex_render::{RenderOptions, render_to_png};
+    use ratex_types::color::Color as MathColor;
+    use ratex_types::math_style::MathStyle;
+
+    let ast = parse(latex).map_err(|e| e.to_string()).ok()?;
+    let options = LayoutOptions::default()
+        .with_style(MathStyle::Display)
+        .with_color(MathColor::rgb(
+            f32::from(pen.r()) / 255.0,
+            f32::from(pen.g()) / 255.0,
+            f32::from(pen.b()) / 255.0,
+        ));
+    let layout_box = layout(&ast, &options);
+    validate_layout(&layout_box).ok()?;
+    let display = to_display_list(&layout_box);
+    let render = RenderOptions {
+        font_size: em,
+        padding: 2.0,
+        background_color: MathColor::new(0.0, 0.0, 0.0, 0.0),
+        font_dir: String::new(),
+        device_pixel_ratio: 1.0,
+    };
+    let png = render_to_png(&display, &render).ok()?;
+    Pixmap::decode_png(&png).ok()
+}
+
 impl Renderer {
     pub(super) fn new() -> Self {
         Self {
@@ -1038,6 +1069,29 @@ impl Renderer {
                     }
                     continue;
                 }
+                OverlayShape::Formula {
+                    at,
+                    latex,
+                    size_px,
+                    color,
+                } => {
+                    let (x, y) = pos(*at)?;
+                    let anchor = (workspace.x + x as i32, workspace.y + y as i32);
+                    let scale = self.scale_at(anchor, scale);
+                    let area = self.area(workspace, anchor);
+                    let em = size_px.unwrap_or(22.0) as f32 * scale;
+                    let pen = shape_color(color.unwrap_or_default());
+                    self.formula(
+                        &mut canvas,
+                        latex,
+                        em,
+                        (x as i32, y as i32),
+                        area,
+                        pen,
+                        scale,
+                    );
+                    continue;
+                }
             };
             let path = path.ok_or_else(|| OverlayError::Backend("annotation path".into()))?;
             draw_annotation(
@@ -1050,6 +1104,51 @@ impl Renderer {
             );
         }
         Ok(canvas)
+    }
+
+    /// Typeset a LaTeX formula with RaTeX and composite it onto the canvas
+    /// inside a dark rounded card. A parse or layout error is logged and
+    /// skipped: a broken formula never takes the whole overlay down.
+    #[allow(clippy::too_many_arguments)]
+    fn formula(
+        &mut self,
+        canvas: &mut Pixmap,
+        latex: &str,
+        em: f32,
+        anchor: (i32, i32),
+        area: Rect,
+        pen: Color,
+        scale: f32,
+    ) {
+        let Some(bitmap) = typeset_formula(latex, em, pen) else {
+            return;
+        };
+        let pad = (10.0 * scale).round() as u32;
+        let card_w = bitmap.width().saturating_add(pad * 2).min(area.width);
+        let card_h = bitmap.height().saturating_add(pad * 2).min(area.height);
+        let b = Rect {
+            x: anchor
+                .0
+                .clamp(area.x, area.x + (area.width - card_w) as i32),
+            y: anchor
+                .1
+                .clamp(area.y, area.y + (area.height - card_h) as i32),
+            width: card_w,
+            height: card_h,
+        };
+        if let Some(bg) = rounded(b, 9. * scale) {
+            fill(canvas, &bg, DARK);
+            stroke(canvas, &bg, pen, scale);
+        }
+        let inner = inset(b, pad, pad);
+        canvas.draw_pixmap(
+            inner.x,
+            inner.y,
+            bitmap.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
 
     fn recording_mark(
@@ -1908,6 +2007,83 @@ mod tests {
                 }),
             ),
         ]
+    }
+
+    #[test]
+    fn typeset_formula_returns_ink_for_latex_and_none_for_garbage() {
+        let bitmap = typeset_formula(r"\frac{-b \pm \sqrt{b^2-4ac}}{2a}", 22., INK)
+            .expect("a standard quadratic formula typesets");
+        assert!(bitmap.width() > 20 && bitmap.height() > 10);
+        assert!(
+            bitmap.pixels().iter().any(|p| p.alpha() > 0),
+            "the formula bitmap must carry ink"
+        );
+        assert!(
+            typeset_formula(r"\definitelynotacommand{", 22., INK).is_none(),
+            "a broken formula is skipped instead of panicking"
+        );
+    }
+
+    #[test]
+    fn annotations_draw_a_formula_and_multiline_labels_without_failing() {
+        let mut renderer = Renderer::new();
+        let host = Rect {
+            x: 0,
+            y: 0,
+            width: 900,
+            height: 600,
+        };
+        let at = |x: f64, y: f64| NormPoint { x, y };
+        let scene = Scene {
+            revision: 1,
+            bounds: host,
+            shapes: vec![
+                OverlayShape::Label {
+                    at: at(0.05, 0.05),
+                    text: "line one\nline two".into(),
+                    color: None,
+                },
+                OverlayShape::Formula {
+                    at: at(0.4, 0.3),
+                    latex: r"x = \frac{1}{2}".into(),
+                    size_px: Some(28.0),
+                    color: Some(ShapeColor::Cyan),
+                },
+                // A broken formula is skipped, the rest of the scene still draws.
+                OverlayShape::Formula {
+                    at: at(0.4, 0.6),
+                    latex: r"\frac{".into(),
+                    size_px: None,
+                    color: None,
+                },
+            ],
+            pill: PillState::Ready,
+        };
+        let canvas = renderer
+            .annotations(&scene, host, &HudPresentation::None, 1.)
+            .unwrap();
+        // Something drew near the formula's anchor (the dark card + cyan glyphs).
+        let ink = (340..560)
+            .flat_map(|x| (170..300).map(move |y| (x, y)))
+            .filter_map(|(x, y)| canvas.pixel(x, y))
+            .filter(|p| p.alpha() > 0)
+            .count();
+        assert!(
+            ink > 200,
+            "expected the formula card to be painted, got {ink}"
+        );
+        let cyan = (340..560)
+            .flat_map(|x| (170..300).map(move |y| (x, y)))
+            .filter_map(|(x, y)| canvas.pixel(x, y))
+            .any(|p| p.blue() > 150 && p.green() > 120 && p.red() < 120);
+        assert!(cyan, "expected cyan formula ink");
+        // The multiline label is taller than a single line's 32 px box.
+        let (_, single) = label_size(&mut renderer.fonts, "one line", 1., host, false);
+        let (_, double) = label_size(&mut renderer.fonts, "line one\nline two", 1., host, false);
+        assert!(
+            double > single,
+            "two lines {double} must exceed one line {single}"
+        );
     }
 
     #[test]

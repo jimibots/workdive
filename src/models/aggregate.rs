@@ -742,7 +742,7 @@ mod tests {
                     names,
                     HashSet::from([
                         "inspect", "circle", "ellipse", "box", "arrow", "line", "curve", "label",
-                        "annotate", "clear"
+                        "formula", "annotate", "clear"
                     ])
                 );
             } else {

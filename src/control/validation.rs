@@ -104,6 +104,9 @@ impl ControlValidation {
             } => line(*from, *to, *width_px),
             OverlayShape::Curve(curve) => curve_check(curve),
             OverlayShape::Label { at, text, .. } => label(*at, text),
+            OverlayShape::Formula {
+                at, latex, size_px, ..
+            } => formula(*at, latex, *size_px),
         }
     }
 
@@ -153,6 +156,9 @@ impl ControlValidation {
             } => line(*from, *to, *width_px),
             Action::Curve(curve) => curve_check(curve),
             Action::Label { at, text, .. } => label(*at, text),
+            Action::Formula {
+                at, latex, size_px, ..
+            } => formula(*at, latex, *size_px),
             Action::Wait(delay) => require(
                 tokio::time::Instant::now().checked_add(*delay).is_some(),
                 "Invalid wait",
@@ -246,6 +252,34 @@ fn arrow(from: NormPoint, to: NormPoint) -> Result<(), ControlError> {
 fn label(at: NormPoint, text: &str) -> Result<(), ControlError> {
     point("label.at", at)?;
     nonblank(text)
+}
+
+/// Upper bound for a formula's LaTeX source. Generous for an aligned system
+/// of equations, small enough that parsing and layout stay bounded.
+const MAX_FORMULA_CHARS: usize = 2000;
+/// Default and bounds for `formula.size_px` (em height in pixels).
+const FORMULA_SIZE: std::ops::RangeInclusive<f64> = 10.0..=96.0;
+
+fn formula(at: NormPoint, latex: &str, size_px: Option<f64>) -> Result<(), ControlError> {
+    point("formula.at", at)?;
+    require(!latex.trim().is_empty(), "formula.latex must not be blank")?;
+    require(
+        latex.chars().count() <= MAX_FORMULA_CHARS,
+        "formula.latex must be at most 2000 characters",
+    )?;
+    require(
+        !latex
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        "formula.latex must not contain control characters",
+    )?;
+    if let Some(size) = size_px {
+        require(
+            size.is_finite() && FORMULA_SIZE.contains(&size),
+            "formula.size_px must be in [10, 96]",
+        )?;
+    }
+    Ok(())
 }
 
 fn ellipse(center: NormPoint, rx: f64, ry: f64, rotation_deg: f64) -> Result<(), ControlError> {

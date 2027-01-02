@@ -220,6 +220,7 @@ fn tools() -> Value {
     let line = json!({"type":"object","required":["from","to"],"properties":{"from":point,"to":point,"width_px":{"type":"number","exclusiveMinimum":0,"maximum":64},"color":color}});
     let curve = json!({"type":"object","required":["points"],"properties":{"points":{"type":"array","items":point,"minItems":2,"maxItems":64},"closed":{"type":"boolean"},"fill":{"type":"boolean"},"color":color}});
     let label = json!({"type":"object","required":["at","text"],"properties":{"at":point,"text":text,"color":color}});
+    let formula = json!({"type":"object","required":["at","latex"],"properties":{"at":point,"latex":text,"size_px":{"type":"number","minimum":10,"maximum":96},"color":color}});
     let shape = json!({"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":false,"properties":{
         "circle":circle,
         "ellipse":ellipse,
@@ -227,7 +228,8 @@ fn tools() -> Value {
         "arrow":arrow,
         "line":line,
         "curve":curve,
-        "label":label
+        "label":label,
+        "formula":formula
     }});
     let action = json!({
         "type":"object",
@@ -250,7 +252,8 @@ fn tools() -> Value {
             "arrow":arrow,
             "line":line,
             "curve":curve,
-            "label":label
+            "label":label,
+            "formula":formula
         }
     });
     let update = json!({"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":false,
@@ -678,6 +681,7 @@ fn allows_return_observation(update: &Update) -> bool {
             | Action::Box { .. }
             | Action::Arrow { .. }
             | Action::Label { .. }
+            | Action::Formula { .. }
             | Action::Clear,
         ) => false,
         Update::Ready(

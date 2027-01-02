@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.31"><img alt="Release v0.7.31" src="https://img.shields.io/badge/release-v0.7.31-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.32"><img alt="Release v0.7.32" src="https://img.shields.io/badge/release-v0.7.32-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.31 概要：デスクトップエージェントと Android アプリが 1 つのエンジンを共有" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.32 概要：デスクトップエージェントと Android アプリが 1 つのエンジンを共有" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.31 アーキテクチャ：デスクトップランタイムと Android エージェントの経路" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.32 アーキテクチャ：デスクトップランタイムと Android エージェントの経路" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>上：デスクトップエージェントと Android アプリは 1 つのエンジンを共有します（v0.7.31）。下：3 つの信頼境界 — エントリーポイント、Confirm ゲートを備えたローカル単一ライターランタイム、各プラットフォームのバックエンド。Android ではアクセシビリティのスクリーンショットが画面共有の同意ダイアログを置き換えます。</sub>
+<sub>上：デスクトップエージェントと Android アプリは 1 つのエンジンを共有します（v0.7.32）。下：3 つの信頼境界 — エントリーポイント、Confirm ゲートを備えたローカル単一ライターランタイム、各プラットフォームのバックエンド。Android ではアクセシビリティのスクリーンショットが画面共有の同意ダイアログを置き換えます。</sub>
 
 </div>
 
@@ -102,7 +102,7 @@ WorkDive はローカルで動くデスクトップ操作エージェントで�
 | --- | --- |
 | `desktop_observe` | HUD を含まない JPEG とモニターのジオメトリを取得。`monitor_id`、`max_size`、`roi`、`since_observation_id` を受け付けます。 |
 | `desktop_act` | 1 つのアクション、Update、またはガード付き `workflow`（1〜12 ステップ、各ステップ個別に審査、任意で `checkpoints`）を観測エンベロープ付きで送信。`return_observation` は実行後のフレームを同梱します。`guide` はデスクトップ入力を遮断し、`dry_run` は計画のみ返し、`step_confirm` と破壊的操作はローカル確認を要求します。 |
-| `overlay_annotate` | 最大 64 個の図形を追加 — `circle`、`ellipse`、`box`、`arrow`、`line`、`curve`（2〜64 点の滑らかなスプライン曲線）、`label`。各図形は任意の `color`（`ink`、`red`、`orange`、`yellow`、`green`、`blue`、`purple`、`pink`、`brown`、`white`、`black`、`grey`、`cyan`）と `fill` の半透明塗りを受け付けます。空リストでキャンバスを消去。`guide` モードでのみ利用できます。 |
+| `overlay_annotate` | 最大 64 個の図形を追加 — `circle`、`ellipse`、`box`、`arrow`、`line`、`curve`（2〜64 点の滑らかなスプライン曲線）、`label`（複数行テキスト）、`formula`（RaTeX でローカル組版する LaTeX 数式）。各図形は任意の `color`（`ink`、`red`、`orange`、`yellow`、`green`、`blue`、`purple`、`pink`、`brown`、`white`、`black`、`grey`、`cyan`）と `fill` の半透明塗りを受け付けます。空リストでキャンバスを消去。`guide` モードでのみ利用できます。 |
 | `session_status` | 現在のセッション状態とリビジョンカウンタを読み取ります。 |
 | `session_resume` | 制御が再開したかを読み取り専用で確認します。一時停止、停止、編集、確認待ちは解除できません。 |
 | `session_stop` | 自動化を停止し、押下中の入力を解放し、音声をフラッシュします。 |
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 公式のビルド済みバイナリと `SHA256SUMS` は [Gitee Releases](https://gitee.com/jimibot/workdive/releases) にのみ公開されています。第三者のダウンロードサイトは本プロジェクトと無関係なので、実行前にハッシュを照合してください。
 
 <details>
-<summary>v0.7.31 ビルド済みアーカイブと初回起動の注意</summary>
+<summary>v0.7.32 ビルド済みアーカイブと初回起動の注意</summary>
 
 | プラットフォーム | アーカイブ | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ cargo run --release -- doctor       # ローカル環境チェック
 | --- | --- | --- | --- | --- | --- |
 | **A. 1 ターンに 1 操作**（0.7.2 以前の既定） | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. guarded ブロック：9 回のクリック**（ステップごとにキャプチャ + 検証） | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. fast ブロック：文字列全体 + Enter**（0.7.31） | 1 | **1.25 s** | 2 | 0 | — |
+| **C. fast ブロック：文字列全体 + Enter**（0.7.32） | 1 | **1.25 s** | 2 | 0 | — |
 | **D. fast ブロック：9 回のキー操作**（それでも最後に 1 フレーム） | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C は **11.0 s → 1.25 s（約 8.8 倍）**：モデルの往復 1 回、式を一度に入力、フレームは開始時と終了時の各 1 枚。B と比べると **28.3 s → 1.25 s（約 22 倍）** です。fast ブロックはステップごとのキャプチャとクラウド検証を省くためです。

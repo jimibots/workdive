@@ -240,7 +240,7 @@ flowchart TB
 | --- | --- |
 | `desktop_observe` | 截取排除 HUD 的 JPEG + 显示器几何，可带 `monitor_id`、`max_size`、`roi` |
 | `desktop_act` | 提交一个动作或 Update（带观察 envelope）；Guide 阻挡桌面输入，DryRun 返回计划，StepConfirm 与破坏性动作要求本地确认 |
-| `overlay_annotate` | 追加 circle/ellipse/box/arrow/line/curve/label 标注（可带 `color` 与 `fill`，单次最多 64 个）；空列表清空画布；仅 Guide 下可用 |
+| `overlay_annotate` | 追加 circle/ellipse/box/arrow/line/curve/label（支持多行文字）/formula（LaTeX 数学公式，本地 RaTeX 排版）标注（可带 `color` 与 `fill`，单次最多 64 个）；空列表清空画布；仅 Guide 下可用 |
 | `session_status` | 读当前状态与 revision 计数 |
 | `session_resume` | 只读检查是否已恢复；不能清除暂停/停止/编辑/待复核 |
 | `session_stop` | 停止自动化、释放按住的键鼠、冲刷音频 |

@@ -2315,6 +2315,7 @@ async fn chat_finishes_one_executed_action_and_replays_the_real_result() {
                         | "line"
                         | "curve"
                         | "label"
+                        | "formula"
                         | "clear"
                         | "key"
                         | "text"

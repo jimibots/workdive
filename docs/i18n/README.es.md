@@ -22,17 +22,17 @@
 </p>
 
 <p>
-  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.31"><img alt="Release v0.7.31" src="https://img.shields.io/badge/release-v0.7.31-D94E28?style=flat-square"></a>
+  <a href="https://gitee.com/jimibot/workdive/releases/tag/v0.7.32"><img alt="Release v0.7.32" src="https://img.shields.io/badge/release-v0.7.32-D94E28?style=flat-square"></a>
   <a href="../../LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-111214?style=flat-square"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20|%20macOS%20|%20Windows%20|%20Android-555555?style=flat-square">
   <a href="../../skills/workdive/SKILL.md"><img alt="Works with WorkBuddy, DeepSeek Harness, OpenCode" src="https://img.shields.io/badge/works%20with-WorkBuddy%20|%20DeepSeek%20Harness%20|%20OpenCode-111214?style=flat-square"></a>
 </p>
 
-<img alt="WorkDive v0.7.31 panorámica: el agente de escritorio y la app Android comparten un motor" src="../../assets/workdive-overview.png" width="880">
+<img alt="WorkDive v0.7.32 panorámica: el agente de escritorio y la app Android comparten un motor" src="../../assets/workdive-overview.png" width="880">
 
-<img alt="WorkDive v0.7.31 arquitectura: rutas del runtime de escritorio y del agente Android" src="../../assets/workdive-architecture.png" width="880">
+<img alt="WorkDive v0.7.32 arquitectura: rutas del runtime de escritorio y del agente Android" src="../../assets/workdive-architecture.png" width="880">
 
-<sub>Arriba: el agente de escritorio y la app Android comparten un motor (v0.7.31). Abajo: tres carriles de confianza — puntos de entrada, el runtime local de escritor único con su compuerta Confirm y los backends de plataforma; en Android, las capturas de accesibilidad sustituyen al diálogo de consentimiento para compartir pantalla.</sub>
+<sub>Arriba: el agente de escritorio y la app Android comparten un motor (v0.7.32). Abajo: tres carriles de confianza — puntos de entrada, el runtime local de escritor único con su compuerta Confirm y los backends de plataforma; en Android, las capturas de accesibilidad sustituyen al diálogo de consentimiento para compartir pantalla.</sub>
 
 </div>
 
@@ -102,7 +102,7 @@ WorkDive es un agente local de control de escritorio: convierte una instrucción
 | --- | --- |
 | `desktop_observe` | Captura un JPEG sin el HUD más la geometría de los monitores; admite `monitor_id`, `max_size`, `roi`, `since_observation_id`. |
 | `desktop_act` | Envía una acción, un Update o un `workflow` protegido (1–12 pasos, cada uno admitido por separado, `checkpoints` opcionales) con el sobre de observación; `return_observation` añade el fotograma posterior. `guide` bloquea la entrada del escritorio, `dry_run` devuelve un plan, y `step_confirm` y las acciones destructivas exigen confirmación local. |
-| `overlay_annotate` | Añade hasta 64 figuras — `circle`, `ellipse`, `box`, `arrow`, `line`, `curve` (spline suave por 2–64 puntos), `label` — cada una con un `color` opcional (`ink`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `brown`, `white`, `black`, `grey`, `cyan`) y un relleno `fill` translúcido; una lista vacía borra el lienzo; solo disponible en modo `guide`. |
+| `overlay_annotate` | Añade hasta 64 figuras — `circle`, `ellipse`, `box`, `arrow`, `line`, `curve` (spline suave por 2–64 puntos), `label` (notas multilínea), `formula` (matemáticas LaTeX compuestas localmente con RaTeX) — cada una con un `color` opcional (`ink`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `brown`, `white`, `black`, `grey`, `cyan`) y un relleno `fill` translúcido; una lista vacía borra el lienzo; solo disponible en modo `guide`. |
 | `session_status` | Lee el estado actual de la sesión y los contadores de revisión. |
 | `session_resume` | Comprobación de solo lectura de si el control se reanudó; no puede limpiar pausa, parada, edición ni una revisión pendiente. |
 | `session_stop` | Detiene la automatización, libera la entrada retenida y vacía el audio. |
@@ -222,7 +222,7 @@ irm https://gitee.com/jimibot/workdive/raw/main/scripts/install.ps1 | iex
 Los binarios precompilados oficiales y `SHA256SUMS` se publican solo en [Gitee Releases](https://gitee.com/jimibot/workdive/releases); las descargas de terceros no están afiliadas, así que verifica los hashes antes de ejecutar.
 
 <details>
-<summary>Archivos precompilados v0.7.31 y notas de primer arranque</summary>
+<summary>Archivos precompilados v0.7.32 y notas de primer arranque</summary>
 
 | Plataforma | Archivo | Target triple |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ La misma tarea determinista — escribir `123+456=` en una calculadora y pulsar 
 | --- | --- | --- | --- | --- | --- |
 | **A. Una acción por turno** (predeterminado anterior a 0.7.2) | 9 | **11.0 s** | 17 | 0 | ≈ 1.22 s |
 | **B. Bloque guardado: 9 clics** (captura + verificación por paso) | 1 | **28.3 s** | 27 | 9 | ≈ 3.14 s |
-| **C. Bloque rápido: cadena completa + Enter** (0.7.31) | 1 | **1.25 s** | 2 | 0 | — |
+| **C. Bloque rápido: cadena completa + Enter** (0.7.32) | 1 | **1.25 s** | 2 | 0 | — |
 | **D. Bloque rápido: 9 pasos de tecla** (aún un fotograma final) | 1 | **1.35 s** | 2 | 0 | ≈ 0.15 s |
 
 - A → C es **11.0 s → 1.25 s (~8.8×)**: un viaje de ida y vuelta al modelo, la expresión escrita de una vez, un fotograma al principio y otro al final; frente a B es **28.3 s → 1.25 s (~22×)**, porque un bloque rápido omite las capturas por paso y la verificación en la nube;
